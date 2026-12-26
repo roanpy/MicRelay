@@ -5,10 +5,12 @@
 <key>CFBundleIdentifier</key><string>io.github.roanpy.MicRelay</string>
 <key>CFBundleIconFile</key><string>MicRelay.icns</string>
 <key>CFBundleName</key><string>MicRelay</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>5</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
-<key>NSInputMonitoringUsageDescription</key><string>识别所选 DJI 接收器的配对键短按。</string>
+<key>NSInputMonitoringUsageDescription</key><string>识别选定的 DJI 按键，以及你主动启用的双击 Fn 手势。</string>
 </dict></plist>

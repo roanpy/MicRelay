@@ -1,9 +1,21 @@
 import Foundation
 
+enum AppRule: String, CaseIterable {
+    case inherit, system, disabled
+    var title: String {
+        switch self {
+        case .inherit: return tr("跟随全局设置", "Use global setting")
+        case .system: return tr("仅系统听写，手动发送", "macOS Dictation only")
+        case .disabled: return tr("此应用停用听写", "Disable in this app")
+        }
+    }
+}
+
 enum Route: String {
-    case codex, system
-    static func select(_ bundle: String?, systemOnly: Bool) -> Route {
-        !systemOnly && bundle == "com.openai.codex" ? .codex : .system
+    case codex, system, disabled
+    static func select(_ bundle: String?, systemOnly: Bool, rule: AppRule = .inherit) -> Route {
+        if rule == .disabled { return .disabled }
+        return !systemOnly && rule != .system && bundle == "com.openai.codex" ? .codex : .system
     }
 }
 
@@ -79,19 +91,20 @@ enum MenuGesture {
 }
 
 enum PanelState: Equatable {
-    case off, waiting, blocked, testing(Int), ready, recording(Bool), requested, check
+    case off, waiting, blocked, testing(Int), ready, recording(Bool), requested, check, excluded
 
     var display: (title: String, hint: String, icon: String) {
         switch self {
-        case .off: return ("按键已关闭", "点按启用 MicRelay", "power")
-        case .waiting: return ("等待接收器", "点按重新检查连接", "arrow.clockwise")
-        case .blocked: return ("需要检查", "点按授权或重试", "lock.open")
-        case .testing(let count): return ("按键测试 · \(count)", "点按结束测试", "checkmark")
-        case .ready: return ("DJI 已连接", "点按切换听写", "mic.fill")
-        case .recording(true): return ("Codex 听写中", "点按结束并尝试提交", "paperplane.fill")
-        case .recording(false): return ("Codex 听写中", "点按结束，手动发送", "stop.fill")
-        case .requested: return ("请求已发出", "请查看当前应用", "mic.fill")
-        case .check: return ("请检查输入框", "点入输入框后重试", "arrow.clockwise")
+        case .excluded: return (tr("此应用停用", "App excluded"), tr("点按修改应用设置", "Edit app setting"), "hand.raised.fill")
+        case .off: return (tr("按键已关闭", "Control off"), tr("点按启用 MicRelay", "Click to enable"), "power")
+        case .waiting: return (tr("等待接收器", "No receiver"), tr("点按重新检查连接", "Click to reconnect"), "arrow.clockwise")
+        case .blocked: return (tr("需要检查", "Check access"), tr("点按授权或重试", "Click to grant or retry"), "lock.open")
+        case .testing(let count): return (tr("按键测试 · \(count)", "Test · \(count)"), tr("点按结束测试", "Click to end test"), "checkmark")
+        case .ready: return (tr("DJI 已连接", "DJI connected"), tr("点按切换听写", "Toggle dictation"), "mic.fill")
+        case .recording(true): return (tr("Codex 听写中", "Dictating"), tr("点按结束并尝试提交", "Finish and submit"), "paperplane.fill")
+        case .recording(false): return (tr("Codex 听写中", "Dictating"), tr("点按结束，手动发送", "Finish without sending"), "stop.fill")
+        case .requested: return (tr("请求已发出", "Requested"), tr("请查看当前应用", "Check the active app"), "mic.fill")
+        case .check: return (tr("请检查输入框", "Check focus"), tr("点入输入框后重试", "Click a field and retry"), "arrow.clockwise")
         }
     }
 }

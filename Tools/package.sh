@@ -1,0 +1,43 @@
+#!/bin/bash
+# Build from a clean, tracked source snapshot. Never include local user defaults or logs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+name="MicRelay-$version-universal"
+dir="$PWD/.build/release"
+mkdir -p "$dir"
+if [[ -e "$dir/$name.dmg" ]]; then
+  echo "Move the existing DMG to a safe location before building this version again." >&2
+  exit 1
+fi
+./build.sh test
+./build.sh universal
+app=.build/MicRelay.app
+bin="$app/Contents/MacOS/MicRelay"
+lipo "$bin" -verify_arch arm64 x86_64
+codesign --verify --strict --all-architectures "$app"
+if LC_ALL=C grep -aEq '/Users/|/private/var/folders/|/Volumes/' "$bin"; then
+  echo "Review embedded build paths before packaging." >&2
+  exit 1
+fi
+work=$(mktemp -d "$PWD/.build/package.XXXXXX")
+stage="$work/stage"
+mkdir "$stage" "$work/mount"
+ditto --norsrc --noextattr "$app" "$stage/MicRelay.app"
+ln -s /Applications "$stage/Applications"
+cp Resources/INSTALL.txt "$stage/INSTALL.txt"
+image="$work/$name.dmg"
+hdiutil create -quiet -volname "MicRelay $version" -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
+hdiutil verify -quiet "$image"
+hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$image"
+trap 'hdiutil detach "$work/mount"' EXIT
+test "$(readlink "$work/mount/Applications")" = /Applications
+codesign --verify --strict --all-architectures "$work/mount/MicRelay.app"
+diff -qr "$stage/MicRelay.app" "$work/mount/MicRelay.app"
+cmp Resources/INSTALL.txt "$work/mount/INSTALL.txt"
+hdiutil detach "$work/mount"
+trap - EXIT
+mv "$image" "$dir/"
+# Only the unique temporary staging directory created above is disposable.
+rm -rf "$work"
+(cd "$dir" && shasum -a 256 "$name.dmg" > "$name.dmg.sha256" && shasum -a 256 -c "$name.dmg.sha256")

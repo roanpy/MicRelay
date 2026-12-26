@@ -110,6 +110,15 @@ struct Focus: Equatable {
     }
 }
 
+enum TriggerResult {
+    case requested(String)
+    case rejected(String)
+    var message: String {
+        switch self { case .requested(let message), .rejected(let message): return message }
+    }
+    var accepted: Bool { if case .requested = self { return true }; return false }
+}
+
 @MainActor
 final class Dictation {
     private var pending: (focus: Focus, start: Double)?
@@ -124,22 +133,31 @@ final class Dictation {
         return .recording(armed)
     }
 
-    func trigger(systemOnly: Bool, autoSend: Bool) -> String {
+    func trigger(target: pid_t, route: Route, autoSend: Bool) -> TriggerResult {
+        guard route != .disabled else {
+            reset()
+            return .rejected(tr("当前应用已停用", "Disabled in this app"))
+        }
         guard let app = NSWorkspace.shared.frontmostApplication, AXIsProcessTrusted() else {
             reset()
-            return "请检查辅助功能权限"
+            return .rejected(tr("请检查辅助功能权限", "Check Accessibility permission"))
         }
         let pid = app.processIdentifier
+        guard pid == target, route != .codex || app.bundleIdentifier == "com.openai.codex" else {
+            reset()
+            return .rejected(tr("应用已切换", "Active app changed"))
+        }
         let focus = Focus.current()
-        guard let focus, focus.pid == pid else { reset(); return "请先点入普通输入框" }
-        switch Route.select(app.bundleIdentifier, systemOnly: systemOnly) {
+        guard let focus, focus.pid == pid else { reset(); return .rejected(tr("请先点入普通输入框", "Click an editable field first")) }
+        switch route {
+        case .disabled: return .rejected(tr("当前应用已停用", "Disabled in this app"))
         case .system:
             reset()
             return systemDictation(focus)
         case .codex:
             guard let focus = focus.composer(), focus.restoreFocus() else {
                 reset()
-                return "未找到唯一的 Codex 输入框，请点入后再试"
+                return .rejected(tr("未找到唯一的 Codex 输入框，请点入后再试", "Select the Codex composer first"))
             }
             let now = ProcessInfo.processInfo.systemUptime
             let starting = focus.hasDictate
@@ -149,26 +167,26 @@ final class Dictation {
                 // Manual cancel or an application timeout can end dictation between presses.
                 if autoSend && focus.canArm { pending = (focus, now) }
             } else if let old {
-                guard old.focus == focus else { return "输入框已变化，已取消提交" }
+                guard old.focus == focus else { return .rejected(tr("输入框已变化，已取消提交", "Field changed · Submission canceled")) }
                 if autoSend && focus.submit(age: now - old.start) {
-                    return "已请求 Codex 完成听写并提交"
+                    return .requested(tr("已请求 Codex 完成听写并提交", "Requested Codex submission"))
                 }
             }
             guard Focus.current() == focus,
                   let down = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true),
                   let up = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: false)
-            else { reset(); return "焦点变化，已取消" }
+            else { reset(); return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }
             for event in [down, up] {
                 event.flags = [.maskCommand, .maskShift]
                 event.postToPid(pid)
             }
-            if !starting { return "已请求停止听写，未自动提交" }
+            if !starting { return .requested(tr("已请求停止听写，未自动提交", "Stop requested · Submit manually")) }
             observed = focus
-            return pending == nil ? "已请求听写 · 手动发送" : "已请求听写 · 再按提交"
+            return .requested(pending == nil ? tr("已请求听写 · 手动发送", "Dictation requested · Send manually") : tr("已请求听写 · 再按提交", "Dictation requested · Tap to submit"))
         }
     }
 
-    private func systemDictation(_ focus: Focus) -> String {
+    private func systemDictation(_ focus: Focus) -> TriggerResult {
         if let bar = element(AXUIElementCreateApplication(focus.pid), kAXMenuBarAttribute) {
             for menu in children(bar) where ["Edit", "编辑", "編輯"].contains(attr(menu, kAXTitleAttribute) as? String ?? "") {
                 for item in children(menu).flatMap(children) {
@@ -177,21 +195,23 @@ final class Dictation {
                     if names.contains(title.replacingOccurrences(of: "…", with: "")),
                        Focus.current() == focus,
                        AXUIElementPerformAction(item, kAXPressAction as CFString) == .success {
-                        return "已调用系统听写菜单"
+                        return .requested(tr("已调用系统听写菜单", "macOS Dictation menu invoked"))
                     }
                 }
             }
         }
         // Never feed our own Fn listener or simulate a remapped system shortcut.
-        guard FnShortcut.nativeDoubleFn else { return "请在目标应用的编辑菜单启动听写" }
-        guard Focus.current() == focus else { return "焦点变化，已取消" }
+        guard FnShortcut.nativeDoubleFn else { return .rejected(tr("请在目标应用的编辑菜单启动听写", "Start Dictation from the Edit menu")) }
+        guard Focus.current() == focus else { return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }
         for down in [true, false, true, false] {
-            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: down) else { break }
+            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: down) else {
+                return .rejected(tr("无法模拟 Fn", "Could not simulate Fn"))
+            }
             key.type = .flagsChanged
             key.flags = down ? .maskSecondaryFn : []
             key.post(tap: .cghidEventTap)
             usleep(25000)
         }
-        return "已模拟连按两次 Fn"
+        return .requested(tr("已模拟连按两次 Fn", "Double Fn requested"))
     }
 }

@@ -100,7 +100,7 @@ enum MicMark {
             return true
         }
         image.isTemplate = false
-        image.accessibilityDescription = "MicRelay 带防风毛套的领夹麦克风"
+        image.accessibilityDescription = tr("MicRelay 带防风毛套的领夹麦克风", "MicRelay wireless clip-on microphone")
         return image
     }
 }

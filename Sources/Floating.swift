@@ -80,11 +80,11 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             b.action = action
             body.addSubview(b)
         }
-        button(mainButton, x: 12, size: 52, "power", "启用按键", #selector(Controller.panelAction))
-        button(secondary, x: 222, size: 32, "pause.fill", "暂停接管", #selector(Controller.panelSecondary))
-        button(more, x: 258, size: 32, "ellipsis", "更多设置", #selector(Controller.panelMenu(_:)))
-        button(hide, x: 330, size: 32, "xmark", "隐藏悬浮窗", #selector(Controller.togglePanel))
-        button(collapse, x: 294, size: 32, "chevron.right", "收起悬浮窗", #selector(toggleCompact))
+        button(mainButton, x: 12, size: 52, "power", tr("启用按键", "Enable mic button"), #selector(Controller.panelAction))
+        button(secondary, x: 222, size: 32, "pause.fill", tr("暂停接管", "Disable mic button"), #selector(Controller.panelSecondary))
+        button(more, x: 258, size: 32, "ellipsis", tr("更多设置", "More settings"), #selector(Controller.panelMenu(_:)))
+        button(hide, x: 330, size: 32, "xmark", tr("隐藏悬浮窗", "Hide floating controls"), #selector(Controller.togglePanel))
+        button(collapse, x: 294, size: 32, "chevron.right", tr("收起悬浮窗", "Collapse"), #selector(toggleCompact))
         collapse.target = self
         compactGrip.frame = NSRect(x: 55, y: 5, width: 15, height: 50)
         body.addSubview(compactGrip)
@@ -125,12 +125,12 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         setFrame(NSRect(origin: clamped ?? origin, size: size), display: true)
         for view in [grip, secondary, more, hide] { view.isHidden = compact }
         compactGrip.isHidden = !compact
-        compactGrip.toolTip = "拖动移动"
+        compactGrip.toolTip = tr("拖动移动", "Drag to move")
         mainButton.frame = compact ? NSRect(x: 6, y: 6, width: 48, height: 48)
                                    : NSRect(x: 12, y: 12, width: 52, height: 52)
         mainButton.layer?.cornerRadius = mainButton.frame.width / 2
         collapse.frame.origin = compact ? NSPoint(x: 68, y: 14) : NSPoint(x: 294, y: 22)
-        let tip = compact ? "展开悬浮窗" : "收起悬浮窗"
+        let tip = compact ? tr("展开悬浮窗", "Expand") : tr("收起悬浮窗", "Collapse")
         collapse.image = NSImage(systemSymbolName: compact ? "chevron.left" : "chevron.right", accessibilityDescription: tip)
         collapse.toolTip = tip
         collapse.setAccessibilityLabel(tip)
@@ -174,7 +174,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         heading.stringValue = action.title
         hint.stringValue = action.hint
         dot.layer?.backgroundColor = (state == .off ? muted : color).cgColor
-        grip.toolTip = status + "\n拖动此处移动悬浮窗"
+        grip.toolTip = status + tr("\n拖动此处移动悬浮窗", "\nDrag here to move")
         mainButton.layer?.backgroundColor = color.cgColor
         let showMic = state == .ready || state == .off
         mainButton.contentTintColor = showMic ? nil : ink
@@ -182,7 +182,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             : NSImage(systemSymbolName: action.icon, accessibilityDescription: action.hint)
         mainButton.toolTip = action.title + " · " + action.hint
         mainButton.setAccessibilityLabel(action.hint)
-        let tip = state == .off ? "测试按键，不听写" : "关闭接管，不结束已开始的听写"
+        let tip = state == .off ? tr("测试按键，不听写", "Test button without dictation") : tr("关闭接管，不结束已开始的听写", "Disable control. Active dictation continues.")
         secondary.image = NSImage(systemSymbolName: state == .off ? "waveform" : "pause.fill",
                                   accessibilityDescription: tip)
         secondary.setAccessibilityLabel(tip)

@@ -14,7 +14,7 @@ final class USBReceiver {
         return CFSetGetCount(devices) > 0
     }
 
-    private var filter = PressFilter()
+    private var filters = [ObjectIdentifier: PressFilter]()
     private let update: (String) -> Void
     private let press: () -> Void
 
@@ -33,7 +33,7 @@ final class USBReceiver {
 
     func start() -> Bool {
         guard Self.hasPermission else {
-            update("监听接收器需要「输入监控」权限")
+            update(tr("监听接收器需要「输入监控」权限", "Allow Input Monitoring"))
             return false
         }
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
@@ -54,25 +54,25 @@ final class USBReceiver {
         IOHIDManagerRegisterDeviceMatchingCallback(manager, { context, result, _, _ in
             guard let context, result == kIOReturnSuccess else { return }
             let monitor = Unmanaged<USBReceiver>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { monitor.update("USB 接收器已连接，正在监听配对键") }
+            MainActor.assumeIsolated { monitor.update(tr("USB 接收器已连接，正在监听配对键", "USB receiver connected · Ready")) }
         }, context)
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, _ in
             guard let context else { return }
             let monitor = Unmanaged<USBReceiver>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated {
-                monitor.filter = PressFilter()
-                monitor.update("等待 DJI USB 接收器")
+                monitor.filters.removeAll()
+                monitor.update(tr("等待 DJI USB 接收器", "Waiting for DJI USB receiver"))
             }
         }, context)
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
         guard result == kIOReturnSuccess else {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-            update("打开接收器失败（\(String(UInt32(bitPattern: result), radix: 16))）")
+            update(tr("打开接收器失败（\(String(UInt32(bitPattern: result), radix: 16))）", "Receiver unavailable (\(String(UInt32(bitPattern: result), radix: 16)))"))
             return false
         }
         self.manager = manager
-        update("等待 DJI USB 接收器")
+        update(tr("等待 DJI USB 接收器", "Waiting for DJI USB receiver"))
         return true
     }
 
@@ -81,11 +81,16 @@ final class USBReceiver {
         IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerClose(manager, 0)
         self.manager = nil
-        filter = PressFilter()
+        filters.removeAll()
     }
 
     private func handle(_ value: IOHIDValue) {
-        if filter.accept(pressed: IOHIDValueGetIntegerValue(value) != 0,
-                         at: ProcessInfo.processInfo.systemUptime) { press() }
+        let element = IOHIDValueGetElement(value)
+        guard manager != nil, IOHIDElementGetUsagePage(element) == 0x0c,
+              IOHIDElementGetUsage(element) == 0xe9 else { return }
+        let device = IOHIDElementGetDevice(element)
+        let id = ObjectIdentifier(device)
+        if filters[id, default: PressFilter()].accept(pressed: IOHIDValueGetIntegerValue(value) != 0,
+                                                     at: ProcessInfo.processInfo.systemUptime) { press() }
     }
 }

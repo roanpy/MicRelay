@@ -6,14 +6,16 @@
 
 Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your Mac. MicRelay lives in the menu bar and uses native macOS frameworks. It needs no extra driver or speech model.
 
-**0.2.0 preview** · The interface is in Simplified Chinese. The table below maps the menu labels to their actions. Verify your firmware and app combination before relying on automatic submission.
+**[Download 1.0.0 and its checksum](https://github.com/roanpy/MicRelay/releases/tag/v1.0.0)** · macOS 14+ · Apple Silicon / Intel · English and Simplified Chinese, selected by system language.
+
+**Ad hoc signed. Not notarized by Apple.** macOS may block this build. Verify its origin and checksum. If blocked, review the source and build locally. Submission is off by default. Verify your setup in a non-sensitive conversation before relying on it.
 
 ## Floating controls
 
-<img src="docs/panel.png" width="368" alt="MicRelay floating panel with a main button, a draggable label, button test, menu, collapse and hide controls">
+<img src="docs/panel-en.png" width="368" alt="MicRelay floating panel with a main button, a draggable label, button test, menu, collapse and hide controls">
 <img src="docs/compact.png" width="106" alt="Compact microphone button and expand arrow">
 
-The panel is visible by default. Click the right arrow to collapse it and the left arrow to expand. Drag the text or the gap between the compact buttons to move it. Its position and size mode are saved locally. Click × to hide it without disabling the receiver. Use **显示悬浮窗** in the menu bar to bring it back.
+The panel is visible by default. Click the right arrow to collapse it and the left arrow to expand. Drag the text or the gap between the compact buttons to move it. Its position and size mode are saved locally. Click × to hide it without disabling the receiver. Use **Show floating controls** in the menu bar to bring it back.
 
 - **Large button** enables control when off, triggers the same action as a transmitter tap when connected, and ends a button test.
 - **Waveform / pause** starts a count-only test when off or disables receiver control when on. End ongoing dictation in the target app.
@@ -35,7 +37,7 @@ Option-click and Shift-click work only on the menu bar icon. Opening its menu cl
 <details>
 <summary>Preview the macOS menu</summary>
 
-<img src="docs/menu.png" width="390" alt="MicRelay menu with receiver control off, button test, dictation modes and login settings">
+<img src="docs/menu-en.png" width="390" alt="MicRelay menu with receiver control off, button test, dictation modes and login settings">
 
 </details>
 
@@ -44,12 +46,20 @@ Option-click and Shift-click work only on the menu bar icon. Opening its menu cl
 macOS keeps its native shortcut by default. To let MicRelay handle double Fn instead, check other apps for conflicting shortcuts first.
 
 1. In System Settings → Keyboard, assign Dictation a different shortcut and set a single Fn or Globe press to Do Nothing. MicRelay never edits these preferences.
-2. Enable receiver control and choose **双击 Fn 控制听写**. The app declines if macOS owns the shortcut or the preference state is unknown. It cannot detect every third-party binding.
+2. Enable receiver control and choose **Double Fn for dictation**. The app declines if macOS owns the shortcut or the preference state is unknown. It cannot detect every third-party binding.
 3. Tap Fn twice by itself to trigger one action. A second pair can end dictation and may submit if Codex submission is separately enabled. Chords, holds and button test mode do not trigger this shortcut.
 
 Turn off the MicRelay shortcut before restoring the original keyboard preferences. Physical keyboard support still needs testing across macOS versions.
 
-## Build and install
+## Install
+
+Download the DMG and matching .sha256 file into the same folder. Run the following command there and check for OK. Quit and back up any previous version. Open the image, drag MicRelay to Applications and eject the image.
+
+```sh
+shasum -a 256 -c MicRelay-1.0.0-universal.dmg.sha256
+```
+
+### Build from source
 
 Use macOS 14 or later and the Swift 6.2 toolchain. Review the source, build script and permission requirements first. These commands assume a fresh install.
 
@@ -68,19 +78,23 @@ Builds use an ad hoc signature by default and are not notarized. You can specify
 ## First use
 
 1. Connect the USB receiver and pair the transmitter over 2.4 GHz. Select your audio input in macOS or the target app. MicRelay does not switch microphones.
-2. Choose **测试按键（不听写）** and grant Input Monitoring. Tap the link button. The counter should increase without changing system volume. Choose **结束测试，恢复原设置** to restore the previous mode.
-3. Choose **启用麦克风按键** to enable control and grant Accessibility. Reopen the app if requested. It checks for each requested permission for up to two minutes. Use **打开权限设置** for the relevant settings pane or **授权并重新检查** to retry.
+2. Choose **Test button (no dictation)** and grant Input Monitoring. Tap the link button. The counter should increase without changing system volume. Choose **End test and restore settings** to restore the previous mode.
+3. Choose **Enable mic button** to enable control and grant Accessibility. Reopen the app if requested. It checks for each requested permission for up to two minutes. Use **Open privacy settings** for the relevant settings pane or **Grant access and retry** to retry.
 4. Tap and release in your current conversation. Speak, then tap again. [Holding the button for about two seconds can start hardware pairing](https://dl.djicdn.com/downloads/MIC_MINI_2/20260421/UM/MINI2_um_en2.pdf#page=12). MicRelay ignores signals held for at least 0.8 seconds and repeats less than 0.35 seconds apart. It cannot prevent hardware pairing.
 
-A brief ✓ indicates an action request. An ! means you should check the menu. Verify recording and delivery in the receiving app. Reopening MicRelay displays its menu. **登录时启动** controls launch at login independently of receiver control. Disabling control or quitting releases the receiver. End any ongoing dictation in the original app. To uninstall, turn off launch at login, quit, remove the app and revoke its permissions.
+A brief ✓ indicates an action request. An ! means you should check the menu. Verify recording and delivery in the receiving app. Reopening MicRelay displays its menu. **Launch at login** controls launch at login independently of receiver control. Disabling control or quitting releases the receiver. End any ongoing dictation in the original app. To uninstall, turn off launch at login, quit, remove the app and revoke its permissions.
 
 ## Dictation and submission
 
+Bring an app to the front and choose **Current app settings**. Keep the global setting, force macOS Dictation or disable triggering in that app. Disabling triggers leaves the receiver under MicRelay control. Turn off the main switch to restore the original volume button. Uncheck **Always use macOS Dictation** to restore automatic routing.
+
+Sleep and user session changes release the receiver and clear pending submission. MicRelay reconnects on wake using saved settings. **Help and updates** can open the GitHub release history in your browser. No automatic downloads or installation.
+
 | Mode | Behavior |
 | --- | --- |
-| **自动选择 · Codex 优先** | In the Codex desktop app (`com.openai.codex`), use ⌘⇧D. Antigravity and other apps use macOS Dictation with manual submission. |
-| **始终用 macOS 听写** | Use macOS Dictation everywhere. Submit manually. |
-| **Codex 再按提交** | Opt in once to request submission on the second tap in Codex. Off by default. |
+| **Automatic (default)** | In the Codex desktop app (`com.openai.codex`), use ⌘⇧D. Antigravity and other apps use macOS Dictation with manual submission. |
+| **Always use macOS Dictation** | Use macOS Dictation everywhere. Submit manually. |
+| **Second tap submits in Codex** | Opt in once to request submission on the second tap in Codex. Off by default. |
 
 Enable [Dictation](https://support.apple.com/guide/mac-help/mh40584/mac) in Keyboard settings. MicRelay tries the Edit menu first. It only simulates double Fn when macOS still uses that binding. Custom shortcuts, unsupported languages, permissions and some editors can affect recognition. Use ordinary editable fields only.
 
@@ -93,9 +107,11 @@ MicRelay never opens or switches chats. If focus is on the page, it looks for a 
 
 ## Devices, privacy and testing
 
-The primary DJI USB ID is `2ca3:4011`. **使用旧款 DJI 4008（实验）** selects the experimental `2ca3:4008` profile. All matching receivers can be affected. Exclusive access to their consumer controls may suppress other media buttons. Only volume-up reports trigger actions. Direct Bluetooth, other vendors and battery readings are unsupported.
+The primary DJI USB ID is `2ca3:4011`. **Legacy DJI 4008 (experimental)** selects the experimental `2ca3:4008` profile. All matching receivers can be affected. Exclusive access to their consumer controls may suppress other media buttons. Only volume-up reports trigger actions. Direct Bluetooth, other vendors and battery readings are unsupported.
 
-MicRelay does not capture audio, connect to a network, store conversations or use the clipboard. The receiving app or OS handles speech and may use online services. See [Security](SECURITY.md).
+MicRelay does not capture audio, make background network requests, store conversations or use the clipboard. The receiving app or OS handles speech and may use online services. See [Security](SECURITY.md).
+
+[1.0.0 release notes and verification scope](RELEASE.md) · Run `./Tools/package.sh` from a clean checkout to build and check the universal DMG.
 
 Run `./build.sh test` for policy and isolated menu checks, then `./build.sh` to build and verify the app signature. Test unplugging, reconnecting, normal keyboard volume keys, disabling control, launch at login, permission revocation and focus changes on real hardware. Use an authorized test conversation for submission. Report device IDs, versions, steps and observed results without private data. See [contribution guidelines](AGENTS.md).
 

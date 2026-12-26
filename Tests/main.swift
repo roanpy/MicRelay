@@ -91,4 +91,22 @@ check(!tap(5.8))
 check(!pair.observe(fn:false, pressed:true, modified:false, time:5.9, keys:0))
 check(!tap(6))
 check(tap(6.25))
+for id in ["com.openai.codex", "com.google.antigravity", "com.apple.TextEdit", "com.anthropic.claudefordesktop"] {
+    for system in [true,false] {
+        check(Route.select(id, systemOnly: system, rule: .disabled) == .disabled)
+        check(Route.select(id, systemOnly: system, rule: .system) == .system)
+        check(Route.select(id, systemOnly: system, rule: .inherit) ==
+              (id == "com.openai.codex" && !system ? .codex : .system))
+    }
+}
+check(!Submit.allowed(enabled: true, sameFocus: true, age: 300, matches: 1))
+check(Submit.allowed(enabled: true, sameFocus: true, age: 0.8, matches: 1))
+var a = PressFilter()
+var b = PressFilter()
+check(!a.accept(pressed: true, at: 10))
+check(!b.accept(pressed: false, at: 10.05))
+check(a.accept(pressed: false, at: 10.1))
+check(!a.accept(pressed: true, at: 11))
+a = PressFilter()
+check(!a.accept(pressed: false, at: 11.1))
 print("\(count) checks passed")
