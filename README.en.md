@@ -7,10 +7,12 @@
 
 **0.9.4 Beta · Build 29** is a prerelease. [1.3.1 remains available](https://github.com/roanpy/MicRelay/releases/tag/v1.3.1). This build is not notarized by Apple. Quit and back up the previous copy first. Settings carry over and permissions may need renewal.
 
-## 0.9.5 Beta · Build 33 (source preview)
+## 0.9.6 Beta · Build 34 (source preview)
 
 The download above and the instructions below this section refer to Build 29. This candidate uses the same local preferences. Back up and quit the previous copy before switching. macOS may require permission again.
 
+- **Request feedback** shows the action sent to Codex once. “Editor cleared” describes the local editor only. “Clear unknown” means you should check the conversation and queue first. MicRelay never retries. If text remains, review it before sending manually.
+- **Control target** shows the active app when Settings opened or your fixed target. “Fn / DJI” means both triggers are configured. Check Controls for permissions and receiver availability. Click the floating control when an app is off to review rules or target settings.
 - All three settings pages share aligned controls. Find Recent activity beside Devices and access. On either screen edge, Stop stays on the side closest to the original microphone.
 - **General** summarizes the configured trigger, target and send policy. Click the target or policy to adjust it. The opacity slider now affects the floating microphone and edge droplet (40–100%, default 88%). Text backgrounds retain at least 70% opacity. Recording controls remain clear. Click the droplet to expand without starting dictation. Right-click for the menu.
 - **App rules** shows only the selected app’s capabilities. Choose default native Codex to manage auto-send, timing, busy mode and the saved chat. Antigravity and generic apps keep manual send. App shortcuts only change the trigger. Import and export rules here. Preview additions and updates before merging. Rules cannot grant send permission.
@@ -215,7 +217,7 @@ Dictation triggers never create chats. A separate menu command can request a new
 
 ## Devices, privacy and testing
 
-Use ./Tools/test-flow.sh and ./Tools/test-flow.sh x86_64 for isolated flows. They use synthetic AppKit controls in a child process. Live client delivery and physical trigger tests are separate.
+Use `./Tools/test-flow.sh arm64 synthetic` and `./Tools/test-flow.sh x86_64 synthetic` for isolated flows. They use synthetic AppKit controls in a child process. Live client delivery and physical trigger tests are separate.
 
 The primary DJI USB ID is `2ca3:4011`. **DJI 4008 (experimental)** selects the experimental `2ca3:4008` profile. All matching receivers can be affected. Exclusive access to their consumer controls may suppress other media buttons. Only volume-up reports trigger actions. Direct Bluetooth, other vendors and battery readings are unsupported.
 

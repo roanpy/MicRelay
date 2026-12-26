@@ -70,3 +70,17 @@ Run the first command with 64-bit Python in a local Windows session. Compare cou
 py -3 Tools/windows_probe.py
 python3 -B Tools/windows_probe.py --self-test
 ~~~
+
+## Build 34 · 0.9.6 Beta · 本地候选 / Local candidate
+
+| 能力 / Capability | 支持边界 / Scope |
+| --- | --- |
+| 前台 / Active app | 按触发时的前台应用解析，设置页显示打开时的快照。 Settings shows a snapshot. The trigger resolves the current target. |
+| 固定 / Fixed target | 固定应用优先。窗口锁失效需重新选择。 A fixed target takes priority. An invalid window lock requires reselection. |
+| Codex | 仅默认原生路径支持本机选择的自动提交。忙时从排队反向插队仍限定已验证版本和回车配置。 Only native default mode can submit. Alternate steering requires the verified build and binding. |
+| Antigravity / Generic | 手动发送。系统听写由系统结束，按钮模式需要唯一可识别的控件。 Manual send only. Finish macOS Dictation via the system. Button mode requires an unambiguous control. |
+| 回执 / Feedback | 请求和清空分开记录，无法证明服务端接收。切换前台不会再次提交。 A request and a cleared editor are distinct signals. Neither confirms server receipt. No retry on app change. |
+
+以 Build 33 的两种来源、两种提交场景作为回归基线。Build 34 的原生 arm64 与 Rosetta x86_64 检查仅覆盖模拟控件和隔离子进程。真人听写、实体 Intel 设备、最低系统版本和 Windows 实机仍需独立验证。见[验收方法](WORKFLOWS.md)。
+
+Build 33 is the four-run live baseline. Build 34 uses isolated controls and child processes on arm64 and x86_64 under Rosetta. Physical triggers, real delivery, an Intel Mac, the minimum OS and Windows hardware need separate checks. [Verification steps](WORKFLOWS.md).

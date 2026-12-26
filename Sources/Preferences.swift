@@ -40,7 +40,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private let importButton = NSButton()
     private let targetHint = NSTextField(wrappingLabelWithString: "")
     private let timingHint = NSTextField(labelWithString: "")
-    private let originalWindow: WindowLock?
+    private var originalWindow: WindowLock?
     private let actions = NSView()
     private let general = NSView()
     private let apps = NSView()
@@ -421,12 +421,27 @@ final class Preferences: NSPanel, NSWindowDelegate {
     #endif
 
     @objc private func editTarget() { show(.actions) }
-    @objc private func editEffectiveRule() {
+    /// Refresh the snapshot on explicit reopen only. A background app switch
+    /// must never retarget a rule being edited or change an existing lock.
+    func updateOrigin(_ app: NSRunningApplication) {
+        originalWindow = WindowLock.capture(app)
+        originalAppID = app.bundleIdentifier.flatMap { Route.configurable($0) ? $0 : nil }
+        if let id = originalAppID {
+            let name = NativeApp.presets.first { $0.rawValue == id }?.name ?? app.localizedName
+            insertApp(name ?? id, id: id)
+        }
+        refresh()
+    }
+
+    @objc func editEffectiveRule() {
         if owner.trial || owner.testing || (owner.needsLock && owner.windowLock?.valid != true) {
             show(.actions)
             return
         }
-        if let id = owner.fixedID ?? originalAppID { selectApp(id, name: nil) }
+        guard let id = owner.fixedID ?? originalAppID, selectApp(id, name: nil) else {
+            show(.actions)
+            return
+        }
         show(.apps)
     }
 
@@ -507,7 +522,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         finishCard?.frame = Grid.finishCard(bottom: bottom)
         manualTitle.isHidden = policy != nil
         manualHint.isHidden = policy != nil
-        manualTitle.stringValue = profile.route == .disabled ? tr("未启用听写", "Dictation off") : tr("手动发送", "Manual send")
+        manualTitle.stringValue = profile.finishLabel
         manualHint.stringValue = policy == nil ? profile.manualHint : ""
         submit.isEnabled = policy != nil
         submit.state = policy?.enabled == true ? .on : .off
@@ -657,32 +672,28 @@ final class Preferences: NSPanel, NSWindowDelegate {
         let target = id.flatMap { item(for: $0)?.title } ?? owner.fixedName ?? tr("前台应用", "Active app")
         let profile = owner.profile(for: id)
         let key = id == nil ? Shortcut(owner.defaults) : owner.triggerShortcut(front: id)
-        let trigger = owner.fnEnabled ? tr("双击 Fn", "Double Fn") : key?.title ??
-            (owner.enabled ? tr("短按 DJI", "Tap DJI") : owner.panelShown ? tr("点按悬浮窗", "Floating button") : nil)
+        let triggers = TriggerSummary(fn: owner.fnEnabled, receiver: owner.enabled, shortcut: key?.title, panel: owner.panelShown)
         let result: String
         if !owner.active { result = tr("语音控制已暂停", "Voice control paused") }
         else if owner.testing { result = tr("按键测试中 · 只计数", "Testing · Count only") }
         else if owner.needsLock && owner.windowLock?.valid != true { result = tr("需重新锁定窗口", "Re-lock window") }
         else if id == nil { result = tr("按应用规则处理", "Per-app rules") }
-        else if profile.route == .disabled { result = tr("未启用听写", "Off") }
-        else if owner.trial || profile.submission?.enabled != true { result = tr("手动发送", "Manual send") }
-        else if let policy = profile.submission {
-            let busy = policy.mode == .steer ? tr("插队", "Steer") : policy.mode == .queue ? tr("排队", "Queue") : tr("手动", "Manual")
-            let timing: String
-            switch policy.delivery {
-            case .immediate: timing = tr("自动发送", "Auto-send")
-            case .confirm: timing = tr("再按确认", "Confirm")
-            case .five: timing = tr("5 秒后", "5 sec")
-            case .ten: timing = tr("10 秒后", "10 sec")
-            }
-            result = timing + tr(" · 忙时", " · Busy ") + busy
-        } else { result = tr("手动发送", "Manual send") }
-        overview.trigger.stringValue = trigger ?? tr("未设触发", "No trigger")
-        overview.targetButton.title = target
-        overview.targetButton.toolTip = tr("切换控制目标", "Change control target") + " · " + target
+        else { result = profile.summary(trial: owner.trial) }
+        let fixed = owner.fixedID != nil
+        let scope = fixed ? tr("固定", "Fixed") : tr("前台", "Active")
+        let context = fixed ? tr("固定目标", "Fixed target") : tr("打开设置时的前台应用", "Active app when settings opened")
+        overview.trigger.stringValue = triggers.compact
+        overview.trigger.toolTip = triggers.detail
+        overview.trigger.setAccessibilityLabel(triggers.detail)
+        overview.targetButton.title = id == nil ? target : scope + " · " + target
+        let targetHint = context + " · " + target + " · " + tr("切换目标", "Change target")
+        overview.targetButton.toolTip = targetHint
+        overview.targetButton.setAccessibilityLabel(targetHint)
         overview.finishButton.title = result
-        overview.finishButton.toolTip = result
-        overview.finishButton.setAccessibilityLabel(result)
+        let editControls = owner.trial || owner.testing || (owner.needsLock && owner.windowLock?.valid != true) || id == nil
+        let ruleHint = result + " · " + (editControls ? tr("查看操作与设备", "Show controls") : tr("编辑应用规则", "Edit app rules"))
+        overview.finishButton.toolTip = ruleHint
+        overview.finishButton.setAccessibilityLabel(ruleHint)
     }
 
     func refresh() {
@@ -895,13 +906,9 @@ final class Preferences: NSPanel, NSWindowDelegate {
         let alert = NSAlert()
         alert.messageText = tr("最近操作", "Recent activity")
         alert.informativeText = tr("仅保留本次运行最近 15 个事件，不保存文字、按键内容或设备名称。", "Only the last 15 events in memory. No text, key values or device names.")
-        let rows = owner.history.entries.reversed().map { $0.label }
-        let list = NSTextField(wrappingLabelWithString: rows.isEmpty ? tr("暂无记录", "No events yet") : rows.joined(separator: "\n"))
-        list.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        list.frame = NSRect(x: 0, y: 0, width: 380, height: max(24, CGFloat(rows.count * 21)))
-        alert.accessoryView = list
+        alert.accessoryView = ActivityView(owner.history)
         alert.addButton(withTitle: tr("关闭", "Close"))
-        if !rows.isEmpty { alert.addButton(withTitle: tr("清空", "Clear")) }
+        if !owner.history.entries.isEmpty { alert.addButton(withTitle: tr("清空", "Clear")) }
         if alert.runModal() == .alertSecondButtonReturn { owner.history.clear() }
     }
     @objc func finish() { close() }

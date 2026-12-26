@@ -183,8 +183,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ProcessInfo.processInfo.systemUptime - $0.time < 10
         } ?? false
         let interrupted = voice.observing
-        if interrupted { record(.interrupted, source: sessionTrigger) }
         let dispatched = voice.dispatchedPhase
+        if interrupted && dispatched == nil { record(.interrupted, source: sessionTrigger) }
         let changedScope = !testing && lastScope != inScope
         // System Settings can update a previously denied grant after the
         // initial watch has expired. Re-check on return, never prompt here.
@@ -299,6 +299,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .excluded:
             menuApp = NSWorkspace.shared.frontmostApplication
             settings()
+            preferences?.editEffectiveRule()
         case .unconfirmed: reset(); show(tr("请检查原窗口", "Check original app"))
         case .off: press(.panel)
         case .blocked: checkAccess()
@@ -390,6 +391,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func reset() {
+        // Opening a menu, switching apps or revoking access may interrupt
+        // observation, never undo dispatch. Completed receipts are already nil.
+        if let phase = voice.dispatchedPhase { record(.result(phase), source: sessionTrigger) }
         if voice.review != nil { status = tr("已取消提交，保留文字", "Cancelled · Draft kept") }
         router.cancel()
         launching = nil
@@ -433,7 +437,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                     return
                 }
-                self.record(.result(result.phase), source: self.sessionTrigger)
+                self.record(.completion(result), source: self.sessionTrigger)
                 self.reset()
                 self.finishFeedback(result)
             }
@@ -865,6 +869,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard NSApp.modalWindow == nil else { return }
         reset()
         if let panel = preferences {
+            if let origin = menuApp, origin.isActive, origin.processIdentifier != getpid() {
+                settingsOrigin = origin
+                panel.updateOrigin(origin)
+            }
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
             return
@@ -891,7 +899,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func settingsFocused() {
         if voice.observing {
-            record(.interrupted, source: sessionTrigger)
+            if !voice.awaitingReceipt { record(.interrupted, source: sessionTrigger) }
             reset()
         }
         syncKeyboard()

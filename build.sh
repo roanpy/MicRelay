@@ -8,7 +8,7 @@ if [[ ${1:-} == test || ${1:-} == test-intel ]]; then
     target="x86_64-apple-macosx14.0"
   fi
   echo "Test target: $target"
-  swiftc -target "$target" Sources/Language.swift Sources/Policy.swift Sources/Profiles.swift Tests/main.swift -o .build/tests
+  swiftc -target "$target" Sources/Language.swift Sources/Policy.swift Sources/Receipt.swift Sources/Profiles.swift Tests/main.swift -o .build/tests
   .build/tests
   swiftc -target "$target" -D SMOKE_TEST Sources/*.swift Tests/QuickActionsTests.swift Tests/AppSmokeTests.swift -o .build/menu-test
   .build/menu-test -AppleLanguages "(zh-Hans)"

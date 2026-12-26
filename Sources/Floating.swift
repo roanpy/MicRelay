@@ -637,7 +637,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             heading.stringValue = phase.title
             hint.stringValue = phase.detail
             action.icon = phase.symbol
-            action.hint = phase.detail
+            action.hint = phase == .stopping || phase == .checking
+                ? phase.detail : tr("关闭提示", "Dismiss") + " · " + phase.message
         }
         if let countdown {
             let prompt = countdown.display(now: ProcessInfo.processInfo.systemUptime, source: source)
@@ -653,13 +654,15 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         if hint.intrinsicContentSize.width > hint.frame.width {
             hint.font = .systemFont(ofSize: 10.5, weight: .medium)
         }
-        hint.toolTip = hint.stringValue
         let missing = (state == .off || state == .ready) && !AXIsProcessTrusted()
         if missing {
             heading.stringValue = tr("去授权", "Allow access")
             action.hint = tr("点按打开辅助功能", "Open Accessibility")
             hint.stringValue = action.hint
         }
+        hint.toolTip = hint.stringValue
+        heading.setAccessibilityLabel(heading.stringValue)
+        hint.setAccessibilityLabel(hint.stringValue)
         needsPermission = missing
         applyAppearance()
         grip.toolTip = status + tr("\n拖动此处移动悬浮窗", "\nDrag here to move")

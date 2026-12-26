@@ -180,7 +180,23 @@ struct Focus: Equatable {
         return labels
     }
 
-    var hasEmptyControls: Bool { ComposerPolicy.canArm(count: 0, controls: idleControls) }
+    /// This observation can never authorize a send. A busy composer can
+    /// replace Send with a disabled Queue or Steer after consuming the draft.
+    fileprivate func receiptState(auto: Bool) -> (empty: Bool, actionable: Bool) {
+        guard acceptsDictation, let count = characterCount, count >= 0 else { return (false, false) }
+        let buttons = composerButtons
+        var labels = buttons.map(Self.label)
+        if let kind = ComposerAction.unique(labels),
+           let index = labels.firstIndex(where: { ComposerAction($0) == kind }) {
+            let enabled = attr(buttons[index], kAXEnabledAttribute) as? Bool
+            if count > 1 { return (false, enabled == true && characterCount == count) }
+            guard enabled == false else { return (false, false) }
+            labels.remove(at: index)
+        }
+        guard count <= 1, ComposerPolicy.canArm(count: 0, controls: labels),
+              count == 0 || singleLineBreak(enabled: auto), characterCount == count else { return (false, false) }
+        return (true, false)
+    }
 
     var characterCount: Int? { attr(editor, kAXNumberOfCharactersAttribute) as? Int }
 
@@ -382,19 +398,21 @@ struct Focus: Equatable {
 enum TriggerResult {
     case requested(String)
     case rejected(String)
+    case preserved(ManualReason)
     case feedback(StopPhase)
     var phase: StopPhase? { if case .feedback(let phase) = self { return phase }; return nil }
     var message: String {
         switch self {
         case .requested(let message), .rejected(let message): return message
-        case .feedback(let phase): return phase.title + " · " + phase.detail
+        case .preserved(let reason): return tr("已停止 · ", "Stopped · ") + reason.message
+        case .feedback(let phase): return phase.message
         }
     }
     var accepted: Bool {
         switch self {
         case .requested: return true
-        case .feedback(let phase): return phase != .uncertain
-        case .rejected: return false
+        case .feedback(let phase): return !phase.needsReview
+        case .rejected, .preserved: return false
         }
     }
 }
@@ -433,15 +451,23 @@ final class Dictation {
         var action: ComposerAction?
         var intent: ComposerAction?
         var triedFocus = false
-        var pressed: Double?
-        var restore = RestoreGate()
     }
+    // Once submitted, discard the button, review gate and dispatch authority.
+    // Only the original editor can be observed. No refocus or target search.
+    private struct Receipt {
+        let focus: Focus
+        let intent: ComposerAction
+        let input: InputCounts
+        let started: Double
+        var gate = RestoreGate()
+    }
+    private var receipt: Receipt?
     private var pending: Pending?
-    var review: ReviewGate? { pending?.pressed == nil ? pending?.review : nil }
+    var review: ReviewGate? { pending?.review }
 
     // No direct dispatch here. The next observation must repeat every final check.
     func confirmReview(source: Trigger) -> Bool {
-        guard var task = pending, task.pressed == nil, var gate = task.review,
+        guard var task = pending, var gate = task.review,
               gate.confirm(at: ProcessInfo.processInfo.systemUptime) else { return false }
         let snapshot = Self.input
         guard InputCounts(keys: task.keys, clicks: task.clicks).interference(at: snapshot, completing: source) == nil else { return false }
@@ -452,13 +478,43 @@ final class Dictation {
         return true
     }
 
-    var awaitingReceipt: Bool { pending?.pressed != nil }
-    var dispatchedPhase: StopPhase? {
-        guard let pending, pending.pressed != nil else { return nil }
-        return .dispatched(pending.intent)
+    var awaitingReceipt: Bool { receipt != nil }
+    var dispatchedPhase: StopPhase? { receipt.map { .dispatched($0.intent) } }
+    var stopping: Bool { pending != nil || manualStop != nil || awaitingReceipt }
+    func reset() { observed = nil; pending = nil; manualStop = nil; receipt = nil }
+
+    private func observeReceipt(_ submitted: Receipt, auto: Bool) -> TriggerResult? {
+        var observation = submitted
+        let focus = submitted.focus
+        func intact() -> Bool {
+            guard auto, Self.input == submitted.input, AXIsProcessTrusted(),
+                  let front = VoiceTarget.front else { return false }
+            return front.bundleIdentifier == NativeApp.codex.rawValue && front.processIdentifier == focus.pid
+        }
+        func finish(_ phase: StopPhase) -> TriggerResult {
+            receipt = nil
+            return .feedback(phase)
+        }
+        guard intact(), focus.plainWindow else { return finish(.dispatched(submitted.intent)) }
+        var evidence = (empty: false, actionable: false)
+        if let current = Focus.current() {
+            if current == focus {
+                evidence = focus.receiptState(auto: auto)
+                if !focus.sameCodex { evidence = (false, false) }
+            } else if !focus.ancestorFocused(current) {
+                return finish(.dispatched(submitted.intent))
+            }
+        }
+        // A transient nil/ancestor focus resets stability but consumes the
+        // original deadline. Never re-target the replacement editor.
+        let age = ProcessInfo.processInfo.systemUptime - submitted.started
+        switch observation.gate.sample(age: age, intact: intact(), empty: evidence.empty, actionable: evidence.actionable) {
+        case .waiting: receipt = observation; return nil
+        case .uncertain: return finish(.dispatched(submitted.intent))
+        case .retained: return finish(.textRemaining)
+        case .restored: return finish(.cleared(submitted.intent))
+        }
     }
-    var stopping: Bool { pending != nil || manualStop != nil }
-    func reset() { observed = nil; pending = nil; manualStop = nil }
 
     // Only inspect the toolbar of a session started here. Never fetch transcript text.
     var observing: Bool { observed != nil || stopping }
@@ -520,6 +576,7 @@ final class Dictation {
 
     // Called from a short-lived main-loop timer. A timer tick alone never authorizes Return.
     func checkStop(auto: Bool, mode: BusyMode, delivery: Delivery) -> TriggerResult? {
+        if let receipt { return observeReceipt(receipt, auto: auto) }
         if var stop = manualStop {
             let same = AXIsProcessTrusted() && stop.focus.current(in: stop.app)
             let control = same && stop.focus.acceptsDictation ? stop.focus.voiceControl()?.match.action : nil
@@ -552,24 +609,6 @@ final class Dictation {
         let keys = SessionInputSource.counterForEventType(.hidSystemState, eventType: .keyDown)
         let intact = AXIsProcessTrusted() && task.clicks == Self.clicks && task.keys == keys &&
             (!task.gate.submit || auto) && VoiceTarget.front?.bundleIdentifier == NativeApp.codex.rawValue
-        if let pressed = task.pressed {
-            // Never retry. A cleared composer is a UI acknowledgement, not a server receipt.
-            let same = intact && focus.sameCodex
-            let empty = same && focus.stopped && focus.hasEmptyControls &&
-                focus.startReason(enabled:auto) == nil && focus.sameCodex
-            let unchanged = same && Self.input == InputCounts(keys:task.keys, clicks:task.clicks)
-            switch task.restore.sample(age:ProcessInfo.processInfo.systemUptime-pressed, intact:unchanged, empty:empty) {
-            case .waiting: pending = task; return nil
-            case .uncertain: pending = nil; return .feedback(.dispatched(task.intent))
-            case .restored: break
-            }
-            pending = nil
-            switch task.intent {
-            case .queue: return .feedback(.queued)
-            case .steer: return .feedback(.steered)
-            default: return .feedback(.returned)
-            }
-        }
         guard intact else { return fail(tr("输入或权限已变，未发送", "Input changed · Not sent")) }
         guard let current = Focus.current() else {
             if task.review == nil && elapsed < 0.5 {
@@ -628,8 +667,8 @@ final class Dictation {
         pending = nil
         switch result {
         case .manual:
-            let result = tr("已停止 · ", "Stopped · ") + (task.reason?.message ?? tr("手动发送", "Send manually"))
-            return task.reason == .disabled ? .feedback(.manual) : .rejected(result)
+            if let reason = task.reason, reason != .disabled { return .preserved(reason) }
+            return .feedback(.manual)
         case .send:
             guard let count, count > 1, let send, let confirmed = focus.finishedAction(),
                   confirmed.kind == task.action, let intent, intent == task.intent,
@@ -670,8 +709,8 @@ final class Dictation {
                 pending = nil
                 return .feedback(.uncertain)
             }
-            task.pressed = ProcessInfo.processInfo.systemUptime
-            pending = task
+            receipt = Receipt(focus: focus, intent: intent, input: InputCounts(keys: task.keys, clicks: task.clicks),
+                              started: ProcessInfo.processInfo.systemUptime)
             return nil
         case .cancel, .wait:
             if !stopped { return fail(tr("未确认停止，请检查波形", "Check recording")) }

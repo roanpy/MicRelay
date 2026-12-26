@@ -1,4 +1,4 @@
-MicRelay 0.9.5 Beta · Build 33  ·  macOS 14+  ·  Apple Silicon / Intel
+MicRelay 0.9.6 Beta · Build 34  ·  macOS 14+  ·  Apple Silicon / Intel
 
 这是独立测试版，与旧版共用设置。请先备份，不要同时运行。
 Beta build. Shares preferences with earlier releases. Back up before switching.
@@ -8,6 +8,7 @@ Beta build. Shares preferences with earlier releases. Back up before switching.
 无需 DJI，点悬浮窗主按钮或在设置里录入全局快捷键即可听写。听写需要辅助功能，DJI 按键还需输入监控。
 设置 → 应用规则 → 添加应用，可选系统听写或识别听写按钮。Antigravity 原生听写为实验功能，手动发送。
 在“应用规则”中选择 Codex 默认原生听写，设置自动发送、忙时行为和发送时机。已有草稿只停止。
+“已请求”表示已经操作一次。输入框清空不保证送达。结果不明先检查对话与队列，程序不会补发。
 “操作与设备”可查看最近 15 条内存记录并打开 DJI 提示音。跨来源触发仅尝试停止，不发送。
 建议先在“设置 → 操作与设备”开启“仅测试启停”。旧版自动提交设置会保留。退出后测试开关恢复。
 全新安装时 DJI 按键、双击 Fn 和自动提交默认关闭。升级后若系统要求，请重新授权。
@@ -18,6 +19,7 @@ Verify the source and SHA-256 before installing. If blocked, review the source a
 Quit and back up any previous copy. Drag MicRelay.app to Applications, eject the image, then launch.
 Use the floating button or set a global shortcut without DJI. DJI control also requires Input Monitoring.
 In App rules, select native Codex to set auto-send, busy behavior and timing. Existing drafts stay manual.
+A request is attempted once. A cleared editor does not prove delivery. Check the chat and queue before resending.
 Controls shows up to 15 recent in-memory events and optional DJI sounds. Switching triggers can only request stop, never send.
 Start in Settings → Controls → Test without sending until quit. Previous auto-send settings are retained.
 Dictation needs Accessibility. DJI control, double Fn and submission default to off.

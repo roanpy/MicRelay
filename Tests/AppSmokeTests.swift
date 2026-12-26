@@ -453,11 +453,14 @@ func runAppSmokeTests() {
     }
     for phase in StopPhase.allCases {
         let result = TriggerResult.feedback(phase)
-        precondition(result.accepted == (phase != .uncertain))
+        precondition(result.accepted == (phase != .uncertain && phase != .textRemaining))
         panel.render(result.accepted ? .requested : .check, status: result.message, phase: phase)
         precondition(mic.frame.width == (result.accepted ? 34 : 48))
         precondition(texts.contains { $0.stringValue == phase.title })
-        precondition(texts.contains { $0.stringValue == phase.detail })
+        precondition(texts.contains { $0.stringValue == phase.detail && $0.accessibilityLabel() == phase.detail })
+        if phase != .stopping && phase != .checking {
+            precondition(mic.accessibilityLabel()?.contains(phase.title) == true)
+        }
     }
     if let folder = ProcessInfo.processInfo.environment["MICRELAY_PREVIEW"] {
         exportCandidates(panel, prefs: prefs, directory: folder)

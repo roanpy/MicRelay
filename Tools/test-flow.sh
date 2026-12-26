@@ -10,6 +10,6 @@ case "${2:-live}" in
   live) ;;
   *) exit 2 ;;
 esac
-swiftc "${flags[@]}" -target "$arch-apple-macosx14.0" Sources/{Language,Policy,FnShortcut,Dictation,Target}.swift \
+swiftc "${flags[@]}" -target "$arch-apple-macosx14.0" Sources/{Language,Policy,Receipt,FnShortcut,Dictation,Target}.swift \
   Tests/Flow/main.swift -o ".build/flow-test-$arch"
 ".build/flow-test-$arch"

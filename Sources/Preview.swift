@@ -71,8 +71,8 @@ func exportCandidates(_ panel: FloatingPanel, prefs: UserDefaults, directory: St
         rep.draw(in:bounds)
         NSGraphicsContext.restoreGraphicsState()
     }
-    label(tr("需要核对时","When to check"),32,120,15,dark,.bold)
-    label(tr("先看对话或波形，避免重复操作。","Check the conversation or waveform before trying again."),166,121,12,muted)
+    label(tr("操作反馈","Feedback"),32,120,15,dark,.bold)
+    label(tr("请求后不重试。停止不明时请检查波形。","No retries. Check the waveform if stopping is unclear."),166,121,12,muted)
     for (i, phase) in [StopPhase.steerRequested,nil].enumerated() {
         prefs.set(i == 0,forKey:"submit")
         panel.appearance = NSAppearance(named: i == 0 ? .aqua : .darkAqua)
@@ -80,6 +80,19 @@ func exportCandidates(_ panel: FloatingPanel, prefs: UserDefaults, directory: St
         drawPanel(panel.contentView!,at:NSPoint(x:82+350*i,y:24))
     }
     canvas.unlockFocus()
+    let outcomes = NSImage(size: NSSize(width: 584, height: 314))
+    outcomes.lockFocus()
+    NSGradient(colors: [0x203343, 0x14212d].map(MicMark.rgb))!.draw(in: NSRect(origin: .zero, size: outcomes.size), angle: 30)
+    label(tr("提交后的反馈", "After a request"), 27, 266, 20, .white, .bold)
+    label(tr("输入框清空仅代表本地变化，无法证明服务端已收到。","An empty editor is a local signal, not a delivery receipt."), 27, 239, 13, .white.withAlphaComponent(0.8))
+    for (index, phase) in [StopPhase.steered, .steerRequested, .textRemaining, .uncertain].enumerated() {
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.render(phase.needsReview ? .check : .requested, status: phase.message, phase: phase)
+        drawPanel(panel.contentView!, at: NSPoint(x: 27 + 277 * (index % 2), y: 128 - 101 * (index / 2)))
+    }
+    outcomes.unlockFocus()
+    let states = NSBitmapImageRep(data: outcomes.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+    try! states.write(to: URL(fileURLWithPath: directory).appendingPathComponent("delivery-\(lang).png"))
     let data = NSBitmapImageRep(data:canvas.tiffRepresentation!)!.representation(using:.png,properties:[:])!
     try! data.write(to: URL(fileURLWithPath:directory).appendingPathComponent("comparison-\(lang).png"))
 }

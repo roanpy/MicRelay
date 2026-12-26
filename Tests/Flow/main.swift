@@ -82,7 +82,22 @@ if CommandLine.arguments.contains("--fixture") {
         }
         func clear() {
             if mode == "no-receipt" || mode == "alternateNoReceipt" { return }
-            editor.string = "\n"
+            if mode == "alternateDelayed" {
+                buttons([])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    self.editor.string = "\n"
+                    self.buttons(["Dictate"])
+                }
+                return
+            }
+            editor.string = mode == "alternateSingle" ? "x" : "\n"
+            if mode == "alternateMissing" { buttons([]); return }
+            if mode == "alternateAttachment" { buttons(["Dictate", "Remove attachment"]); return }
+            if ["alternateDisabled","alternateEnabled"].contains(mode) {
+                buttons(["Dictate", "Queue"])
+                group.subviews.compactMap { $0 as? NSButton }.last?.isEnabled = mode == "alternateEnabled"
+                return
+            }
             buttons(["Dictate"])
         }
         func key(_ event: NSEvent) -> NSEvent? {
@@ -232,7 +247,15 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
             if timing == .confirm && !voice.confirmReview(source: trigger) { break }
             guard review.delivery == timing else { break }
         }
-        if voice.awaitingReceipt && elapsed == 0 { elapsed = ProcessInfo.processInfo.systemUptime - start }
+        if voice.awaitingReceipt && elapsed == 0 {
+            elapsed = ProcessInfo.processInfo.systemUptime - start
+            guard voice.review == nil, !voice.confirmReview(source: trigger),
+                  !voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: true, source: trigger).accepted
+            else { return false }
+            #if SYNTHETIC_INPUT
+            if name == "alternateAfterKey" { FixtureInput.keyCount &+= 1 }
+            #endif
+        }
         if result != nil { break }
     }
     for _ in 0..<3 { if voice.checkStop(auto: auto, mode: busy, delivery: timing) != nil { return false } }
@@ -241,10 +264,11 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let expected: StopPhase? = ["send","five","ten","confirm"].contains(name) ? .returned :
-        ["manual","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm"].contains(name) ? .steered :
-        name == "no-receipt" ? .sendRequested : name == "alternateNoReceipt" ? .steerRequested : nil
+        ["manual","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled"].contains(name) ? .steered :
+        ["no-receipt","alternateNoReceipt"].contains(name) ? .textRemaining :
+        ["alternateMissing","alternateAfterKey","alternateEnabled","alternateSingle","alternateAttachment"].contains(name) ? .steerRequested : nil
     let events = name.hasPrefix("alternate") && expected != nil ? "1,1,0,0,1" :
-        expected == .returned || expected == .sendRequested ? "1,1,1,0,0" :
+        expected == .returned || expected == .sendRequested || name == "no-receipt" ? "1,1,1,0,0" :
         expected == .queued || expected == .steered ? "1,1,0,1,0" : "1,1,0,0,0"
     let ok = counts == events && expected == result?.phase && (timing == .immediate || reviewed) &&
         (name != "five" && name != "ten" || elapsed >= timing.seconds + 0.45) && !voice.observing
@@ -255,7 +279,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
 var cases = ["swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","single","windows","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
-cases += ["alternateClick","alternateKey","alternateModifier"]
+cases += ["alternateDisabled","alternateDelayed","alternateEnabled","alternateMissing","alternateAfterKey","alternateSingle","alternateAttachment","alternateClick","alternateKey","alternateModifier"]
 #endif
 try MainActor.assumeIsolated { for name in cases { if try !run(name) { exit(1) } } }
 print(cases.count, "isolated flows passed")

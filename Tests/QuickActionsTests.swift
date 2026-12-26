@@ -60,7 +60,15 @@ func testQuickActions() {
     precondition(RelayEvent.started.cue(source: .receiver, enabled: true) == "Tink")
     precondition(RelayEvent.stopped.cue(source: .receiver, enabled: true) == "Pop")
     precondition(RelayEvent.rejected.cue(source: .receiver, enabled: true) == "Basso")
-    precondition(RelayEvent.result(.steerRequested) == .uncertain)
+    for action in [ComposerAction.send, .queue, .steer] {
+        let phase = StopPhase.dispatched(action)
+        let event = RelayEvent.completion(.feedback(phase))
+        precondition(event == .requested(action) && event.title == phase.message)
+        precondition(event.cue(source: .receiver, enabled: true) == nil)
+        precondition(RelayEvent.result(.cleared(action)).title == StopPhase.cleared(action).message)
+    }
+    precondition(RelayEvent.result(.textRemaining).cue(source: .receiver, enabled: true) == "Basso")
+    precondition(RelayEvent.result(.uncertain) == .uncertain)
     precondition(RelayEvent.result(.steered) == .steered)
     precondition(InputHint.classify("Wireless Mic Rx") == nil && InputHint.classify("DJI Mic") == nil)
     precondition(InputHint.classify(nil) == .missing && InputHint.classify("Laptop") == .other)
@@ -136,19 +144,45 @@ func testQuickActions() {
         precondition(client.busyMode == mode && client.auto && !client.voice.observing)
         precondition(ui.busy.indexOfSelectedItem == mode.rawValue && picker()?.selectedSegment == mode.rawValue)
     }
+    precondition(RelayEvent.completion(.preserved(.draft)) == .preserved(.draft))
+    let triggers = TriggerSummary(fn: true, receiver: true, shortcut: nil, panel: true)
+    precondition(triggers.compact == "Fn / DJI" && triggers.detail.contains("DJI") && triggers.detail.contains("Fn"))
+    precondition(client.profile(for: "org.example.Other").summary(trial: false) == tr("此应用未启用", "Off for this app"))
+    precondition(client.profile(for: codex).summary(trial: true) == tr("仅测试启停", "Start/stop test"))
+    var sample = RecentActivity()
+    precondition(!ActivityView(sample).hasVerticalScroller)
+    let events: [RelayEvent] = [.preserved(.draft), .started, .stopping, .requested(.steer), .started, .steered]
+    for (i, event) in events.enumerated() {
+        sample.append(event, source: i > 3 ? .receiver : .fn,
+                      now: Date(timeIntervalSinceReferenceDate: 4800 + Double(i * 4)))
+    }
+    let snapshot = ActivityView(sample)
+    for _ in 0..<12 { sample.append(.started, source: .shortcut) }
+    let scroll = ActivityView(sample)
+    precondition(scroll.hasVerticalScroller && scroll.documentView!.frame.height > scroll.frame.height)
+    precondition(scroll.documentView!.isFlipped && scroll.documentView!.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains(RelayEvent.started.title))
     if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
         let view = picker()!.superview!
         let panel = NSPanel(contentRect: view.bounds, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.contentView = view
         try! renderPreview(view, name: "busy", folder: folder)
+        let sheet = NSPanel(contentRect: snapshot.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        sheet.contentView = snapshot
+        for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
+            sheet.appearance = NSAppearance(named: theme)
+            try! renderPreview(snapshot, name: "activity" + suffix, folder: folder)
+        }
         ui.show(.apps)
         try! renderThemes("codex", folder: folder)
         data.set(codex, forKey: "fixedApp")
+        data.set(true, forKey: "enabled")
         data.set(true, forKey: "fnPair")
         ui.show(.general)
         ui.login.state = .off
         try! renderThemes("settings", folder: folder)
+        data.removeObject(forKey: "enabled")
         data.removeObject(forKey: "fnPair")
         data.removeObject(forKey: "fixedApp")
     }
@@ -177,11 +211,17 @@ func testQuickActions() {
         try NSBitmapImageRep(data: canvas.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
     }
     ui.show(.general)
+    ui.editEffectiveRule()
+    precondition(ui.sidebar.selection == .actions)
+    data.set(codex, forKey: "fixedApp")
+    ui.show(.general)
+    precondition(ui.overview.targetButton.accessibilityLabel()?.contains("Codex") == true)
     precondition(ui.overview.targetButton.sendAction(ui.overview.targetButton.action, to: ui.overview.targetButton.target))
     precondition(ui.sidebar.selection == .actions)
     ui.show(.general)
     precondition(ui.overview.finishButton.sendAction(ui.overview.finishButton.action, to: ui.overview.finishButton.target))
     precondition(ui.sidebar.selection == .apps)
+    data.removeObject(forKey: "fixedApp")
     precondition(!ui.submit.isHiddenOrHasHiddenAncestor && !ui.bookmarkButton.isHiddenOrHasHiddenAncestor)
     let timingBefore = client.delivery
     precondition(ui.selectApp(ag, name: nil))

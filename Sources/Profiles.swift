@@ -12,7 +12,7 @@ struct RuleFile {
         guard !rules.isEmpty, rules.count <= Self.maxRules else { throw Invalid.format }
         for (id, raw) in rules {
             guard id.utf8.count <= 200, Route.configurable(id),
-                  id.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil,
+                  id.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+\z"#, options: .regularExpression) != nil,
                   let rule = AppRule(rawValue: raw), rule != .inherit,
                   AppRule.choices(for: id, systemOnly: false, saved: .inherit).contains(rule)
             else { throw Invalid.rule }
@@ -125,5 +125,51 @@ struct LocalSubmission {
     func setBusy(_ value: BusyMode) {
         guard enabled else { return }
         defaults.set(value.rawValue, forKey: "busyMode")
+    }
+}
+
+/// A summary of configured inputs, not a hardware, focus or permission probe.
+struct TriggerSummary {
+    let compact: String
+    let detail: String
+
+    init(fn: Bool, receiver: Bool, shortcut: String?, panel: Bool) {
+        var labels: [String] = []
+        if fn { labels.append(tr("双击 Fn", "Double Fn")) }
+        if receiver { labels.append(tr("短按 DJI", "Tap DJI")) }
+        if let shortcut { labels.append(shortcut) }
+        if panel { labels.append(tr("悬浮窗", "Panel")) }
+        let none = tr("未设触发", "No trigger")
+        let hardwareCount = labels.count - (panel ? 1 : 0)
+        if hardwareCount > 1 {
+            compact = fn && receiver && shortcut == nil ? "Fn / DJI" :
+                tr("\(hardwareCount) 种按键", "\(hardwareCount) triggers")
+        } else { compact = labels.first ?? none }
+        detail = labels.isEmpty ? none : labels.joined(separator: " · ")
+    }
+}
+
+extension AppProfile {
+    var finishLabel: String {
+        switch route {
+        case .disabled: return tr("此应用未启用", "Off for this app")
+        case .system: return tr("系统听写 · 手动发送", "macOS · Manual send")
+        case .controls, .codex: return tr("手动发送", "Manual send")
+        }
+    }
+
+    func summary(trial: Bool) -> String {
+        guard route != .disabled else { return finishLabel }
+        guard !trial else { return tr("仅测试启停", "Start/stop test") }
+        guard let policy = submission, policy.enabled else { return finishLabel }
+        let busy = policy.mode == .steer ? tr("插队", "Steer") : policy.mode == .queue ? tr("排队", "Queue") : tr("手动", "Manual")
+        let timing: String
+        switch policy.delivery {
+        case .immediate: timing = tr("自动发送", "Auto-send")
+        case .confirm: timing = tr("再按确认", "Confirm")
+        case .five: timing = tr("5 秒后", "5 sec")
+        case .ten: timing = tr("10 秒后", "10 sec")
+        }
+        return timing + tr(" · 忙时", " · Busy ") + busy
     }
 }

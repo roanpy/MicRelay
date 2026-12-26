@@ -7,7 +7,7 @@ enum RelayEvent: Equatable {
     case started, stopping, handoff, stopped, sent, queued, steered, uncertain
     case rejected, interrupted, timedOut, permission, counting, retrying, exhausted
     case receiverReady, disconnected, otherInput, noInput
-    case manual(ManualReason)
+    case manual(ManualReason), preserved(ManualReason), requested(ComposerAction), textRemaining
 
     var title: String {
         switch self {
@@ -15,9 +15,12 @@ enum RelayEvent: Equatable {
         case .stopping: return tr("正在确认停止", "Checking stop")
         case .handoff: return tr("换键仅停止 · 禁止发送", "Trigger changed · Stop only")
         case .stopped: return tr("已停止 · 手动发送", "Stopped · Manual send")
-        case .sent: return tr("已请求发送", "Send requested")
-        case .queued: return tr("已请求排队", "Queue requested")
-        case .steered: return tr("已请求插队", "Steer requested")
+        case .sent: return StopPhase.returned.message
+        case .queued: return StopPhase.queued.message
+        case .steered: return StopPhase.steered.message
+        case .requested(let intent): return StopPhase.dispatched(intent).message
+        case .textRemaining: return StopPhase.textRemaining.message
+        case .preserved(let reason): return TriggerResult.preserved(reason).message
         case .uncertain: return tr("请核对对话 · 不重试", "Check chat · No retry")
         case .rejected: return tr("未执行 · 请检查目标", "Blocked · Check target")
         case .interrupted: return tr("焦点或会话已变化", "Focus or session changed")
@@ -34,6 +37,11 @@ enum RelayEvent: Equatable {
         }
     }
 
+    static func completion(_ outcome: TriggerResult) -> Self {
+        if case .preserved(let reason) = outcome { return .preserved(reason) }
+        return result(outcome.phase)
+    }
+
     static func result(_ phase: StopPhase?) -> Self {
         switch phase {
         case .returned: return .sent
@@ -41,7 +49,11 @@ enum RelayEvent: Equatable {
         case .queued: return .queued
         case .manual: return .stopped
         case .checking, .stopping: return .stopping
-        case .uncertain, .sendRequested, .queueRequested, .steerRequested: return .uncertain
+        case .uncertain: return .uncertain
+        case .sendRequested: return .requested(.send)
+        case .queueRequested: return .requested(.queue)
+        case .steerRequested: return .requested(.steer)
+        case .textRemaining: return .textRemaining
         case nil: return .rejected
         }
     }
@@ -51,7 +63,7 @@ enum RelayEvent: Equatable {
         switch self {
         case .started: return "Tink"
         case .stopped, .sent, .queued, .steered: return "Pop"
-        case .rejected, .uncertain, .timedOut: return "Basso"
+        case .rejected, .uncertain, .textRemaining, .timedOut: return "Basso"
         default: return nil
         }
     }
@@ -62,7 +74,7 @@ struct RecentActivity {
         let date: Date
         let source: Trigger?
         let event: RelayEvent
-        var label: String {
+        var sourceTitle: String {
             let name: String
             switch source {
             case .fn: name = "Fn"
@@ -71,7 +83,7 @@ struct RecentActivity {
             case .receiver: name = "DJI"
             case nil: name = "—"
             }
-            return date.formatted(date: .omitted, time: .standard) + "   " + name + "   ·   " + event.title
+            return name
         }
     }
     private(set) var entries = [Entry]()

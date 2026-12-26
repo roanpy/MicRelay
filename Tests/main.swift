@@ -20,6 +20,23 @@ for role: String? in [nil, "AXWindow", "AXDialog", "AXSheet"] {
         }
     }
 }
+for intent in [ComposerAction.send, .queue, .steer] {
+    let sent = StopPhase.dispatched(intent)
+    let cleared = StopPhase.cleared(intent)
+    check(sent != cleared && sent.title == cleared.title && sent.detail != cleared.detail)
+    check(!sent.needsReview && !cleared.needsReview)
+}
+check(StopPhase.textRemaining.needsReview && StopPhase.uncertain.needsReview)
+var retained = RestoreGate()
+check(retained.sample(age: 2.1, intact: true, empty: false, actionable: true) == .waiting)
+check(retained.sample(age: 3.0, intact: true, empty: false, actionable: true) == .retained)
+for age in [0.2, 0.8, 2.9] {
+    var gate = RestoreGate()
+    check(gate.sample(age: age, intact: true, empty: false, actionable: true) == .waiting)
+    check(gate.sample(age: age + 0.01, intact: true, empty: false) == .waiting)
+    check(gate.sample(age: 3.0, intact: true, empty: false, actionable: true) == .uncertain)
+    check(gate.sample(age: age, intact: false, empty: false, actionable: true) == .uncertain)
+}
 var restored = RestoreGate()
 check(restored.sample(age:0.01,intact:true,empty:true) == .waiting)
 check(restored.sample(age:0.2,intact:true,empty:false) == .waiting)
@@ -528,6 +545,9 @@ for timing in [Delivery.confirm, .five, .ten] {
         check(accepted.sample(now: 100.3, count: 4, action: action, sameButton: true, modifiersClear: false) == .wait)
         check(accepted.sample(now: 100.5, count: 4, action: action, sameButton: true, modifiersClear: true) == (timing == .confirm ? .send : .wait))
     }
+}
+for suffix in ["\n", "\r", "\r\n", "\u{2028}", "\u{0}"] {
+    check((try? RuleFile(["com.example.App" + suffix: "system"])) == nil)
 }
 let systemExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/system.json")))
 check(systemExample.rules == ["com.apple.Notes":"system", "com.apple.TextEdit":"system"])

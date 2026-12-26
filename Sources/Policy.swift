@@ -372,60 +372,12 @@ enum MenuGesture {
     }
 }
 
-enum StopPhase: CaseIterable {
-    case stopping, checking, manual, returned, queued, steered, uncertain
-    case sendRequested, queueRequested, steerRequested
-
-    // An event was dispatched. Losing sight of the editor does not tell us
-    // whether the host accepted it. This classification never permits a retry.
-    static func dispatched(_ intent: ComposerAction?) -> Self {
-        switch intent {
-        case .send: return .sendRequested
-        case .queue: return .queueRequested
-        case .steer: return .steerRequested
-        case nil: return .uncertain
-        }
-    }
-    var title: String {
-        switch self {
-        case .stopping: return tr("正在停止", "Stopping")
-        case .checking: return tr("正在核对", "Checking")
-        case .manual: return tr("听写已停止", "Stopped")
-        case .returned: return tr("已按回车", "Return sent")
-        case .sendRequested: return tr("已请求发送", "Send requested")
-        case .queued, .queueRequested: return tr("已请求排队", "Queue requested")
-        case .steered, .steerRequested: return tr("已请求插队", "Steer requested")
-        case .uncertain: return tr("请核对操作", "Check action")
-        }
-    }
-    var detail: String {
-        switch self {
-        case .stopping: return tr("等待听写结束", "Waiting for dictation")
-        case .checking: return tr("等待输入框恢复", "Waiting for editor")
-        case .manual: return tr("请核对文字后手动发送", "Review and send manually")
-        case .sendRequested, .steerRequested, .uncertain: return tr("请核对对话，勿重复", "Check chat first")
-        case .queueRequested: return tr("请核对队列，勿重复", "Check queue first")
-        default: return tr("输入框已恢复", "Editor restored")
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .stopping, .checking: return "hourglass"
-        case .manual: return "pencil"
-        case .returned, .sendRequested: return "return"
-        case .queued, .queueRequested: return "clock"
-        case .steered, .steerRequested: return "arrow.turn.up.right"
-        case .uncertain: return "xmark"
-        }
-    }
-}
-
 enum PanelState: Equatable {
     case off, waiting, blocked, testing(Int), ready, recording(Bool), requested, check, unconfirmed, excluded
 
     var display: (title: String, hint: String, icon: String) {
         switch self {
-        case .excluded: return (tr("此应用停用", "App excluded"), tr("点按修改应用设置", "Edit app setting"), "hand.raised.fill")
+        case .excluded: return (tr("此应用未启用", "Off for this app"), tr("点按修改应用设置", "Edit app setting"), "hand.raised.fill")
         case .off: return (tr("快捷听写", "Dictation"), tr("点按切换听写", "Toggle dictation"), "power")
         case .waiting: return (tr("无接收器", "No receiver"), tr("点按结束测试", "End test"), "arrow.clockwise")
         case .blocked: return (tr("需要检查", "Check access"), tr("点按授权或重试", "Click to grant or retry"), "lock.open")
@@ -678,19 +630,6 @@ enum ComposerWindow {
     static func allows(role: String?, subrole: String?, modal: Bool?, hasSheet: Bool) -> Bool {
         guard role == "AXWindow", modal != true, !hasSheet else { return false }
         return subrole == nil || subrole == "AXStandardWindow"
-    }
-}
-
-// UI restoration can never establish server delivery. Require consecutive
-// empty observations before reporting even a local editor reset.
-struct RestoreGate {
-    enum Outcome: Equatable { case waiting, restored, uncertain }
-    private var firstEmpty: Double?
-    mutating func sample(age: Double, intact: Bool, empty: Bool) -> Outcome {
-        guard intact, age >= 0, age < 3 else { return .uncertain }
-        guard empty else { firstEmpty = nil; return .waiting }
-        guard let firstEmpty else { firstEmpty = age; return .waiting }
-        return age - firstEmpty >= 0.25 ? .restored : .waiting
     }
 }
 

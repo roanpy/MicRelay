@@ -59,7 +59,8 @@ final class RelaySwitch: NSButton {
                 guard let self else { timer.invalidate(); return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - start
                 let t = min(1, CGFloat(elapsed / 0.18))
-                if t >= 1 || self.window?.isVisible != true || self.isHiddenOrHasHiddenAncestor {
+                if t >= 1 || self.window?.isVisible != true || self.isHiddenOrHasHiddenAncestor ||
+                    NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                     timer.invalidate()
                     self.motion = nil
                     self.position = end
