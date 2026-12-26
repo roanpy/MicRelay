@@ -1,19 +1,30 @@
-# MicRelay
+<p align="center"><img src="docs/icon.png" width="88" alt="Wireless clip-on microphone with furry windscreen"></p>
+<h1 align="center">MicRelay · Dictation remote for Mac</h1>
+<p align="center"><strong>Tap once to dictate. Tap again to finish.</strong></p>
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/roanpy/MicRelay/releases/tag/v1.1.0">Download 1.1.0 &amp; checksum</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT</a></p>
+<p align="center">macOS 14+　·　Apple Silicon &amp; Intel　·　English &amp; Simplified Chinese</p>
 
-<img src="docs/icon.png" width="88" alt="Wireless clip-on microphone with furry windscreen">
+Connect your **DJI Mic Mini 2** USB receiver to your Mac. MicRelay turns the transmitter’s link button into a dictation remote for the text field you’re using. No extra driver or speech model is required.
 
-[简体中文](README.md) · **English** · [Security](SECURITY.md) · [MIT license](LICENSE)
+- **In Codex**, dictate in the current conversation. You can opt in to submit on the second tap if the same editor is focused and MicRelay recognizes the dictation controls.
+- **In other apps**, including Antigravity, use macOS Dictation and send the text yourself.
+- **At your desk**, use the floating button or menu bar. Turn off control to restore the receiver’s original button behavior.
 
-Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your Mac. MicRelay lives in the menu bar and uses native macOS frameworks. It needs no extra driver or speech model.
+> **Not notarized by Apple.** macOS may block this download.
 
-**[Download 1.1.0 and its checksum](https://github.com/roanpy/MicRelay/releases/tag/v1.1.0)** · macOS 14+ · Apple Silicon / Intel · English and Simplified Chinese, selected by system language.
+## MicRelay in action
 
-**Ad hoc signed. Not notarized by Apple.** macOS may block this build. Verify its origin and checksum. If blocked, review the source and build locally. Submission is off by default. Verify your setup in a non-sensitive conversation before relying on it.
+<table>
+<tr><th>Menu bar</th><th>Floating controls</th></tr>
+<tr>
+<td align="center"><img src="docs/menu-en.png" width="390" alt="MicRelay menu with receiver control off, button test, floating controls, settings and quit"></td>
+<td align="center"><img src="docs/panel-en.png" width="368" alt="MicRelay floating panel with a main button, a draggable label, button test, menu, collapse and hide controls"><br><br><img src="docs/timer-en.png" width="368" alt="Simulated Codex dictation timer and tap-to-submit hint"><br><br><img src="docs/compact.png" width="106" alt="Compact microphone button and expand arrow"></td>
+</tr>
+</table>
+
+The timer shows a simulated Codex session with second-tap submission enabled. Submission is off by default.
 
 ## Floating controls
-
-<img src="docs/panel-en.png" width="368" alt="MicRelay floating panel with a main button, a draggable label, button test, menu, collapse and hide controls">
-<img src="docs/compact.png" width="106" alt="Compact microphone button and expand arrow">
 
 The panel collapses after five idle seconds. Hover for about half a second to expand it. It stays open during button tests and confirmed dictation. For a fixed size, turn off **Settings… → General → Auto-collapse and expand** and use the arrow.
 
@@ -22,8 +33,6 @@ Drag the text or the gap between the compact buttons. Release near a screen edge
 - **Large button** enables control when off, triggers the same action as a transmitter tap when connected, and ends a button test.
 - **Waveform / pause** starts a count-only test when off or disables receiver control when on. End ongoing dictation in the target app.
 - **More (…)** opens the same menu and clears pending submission.
-
-<img src="docs/timer-en.png" width="368" alt="Simulated Codex dictation timer and tap-to-submit hint">
 
 Timing starts when the Codex dictation toolbar appears. If it remains undetected after about three seconds, check the composer and ⌘⇧D. Tracking and submission eligibility expire after five minutes. Check Codex for ongoing dictation. If the send result is uncertain, verify it there. MicRelay does not retry or issue a fallback shortcut after a failed submission.
 
@@ -40,13 +49,6 @@ The red dictation indicator requires a recognized Codex dictation toolbar in a s
 
 The microphone adapts to the menu bar’s light or dark appearance while the status dot stays in color. Option-click and Shift-click work only on the menu bar icon. Opening its menu clears pending submission and blocks dictation triggers while the menu is open.
 
-<details>
-<summary>Preview the macOS menu</summary>
-
-<img src="docs/menu-en.png" width="390" alt="MicRelay menu with receiver control off, button test, floating controls, settings and quit">
-
-</details>
-
 ### Optional double Fn
 
 macOS keeps its native shortcut by default. To let MicRelay handle double Fn instead, check other apps for conflicting shortcuts first.
@@ -58,6 +60,8 @@ macOS keeps its native shortcut by default. To let MicRelay handle double Fn ins
 Turn off the MicRelay shortcut before restoring the original keyboard preferences. Physical keyboard support still needs testing across macOS versions.
 
 ## Install
+
+**Ad hoc signed. Not notarized by Apple.** macOS may block this build. Verify its origin and checksum. If blocked, review the source and build locally. Submission is off by default. Verify your setup in a non-sensitive conversation before relying on it.
 
 Download the DMG and matching .sha256 file into the same folder. Run the following command there and check for OK. Quit and back up any previous version. Open the image, drag MicRelay to Applications and eject the image.
 
@@ -91,6 +95,8 @@ Builds use an ad hoc signature by default and are not notarized. You can specify
 A brief ✓ indicates an action request. An ! means you should check the menu. Verify recording and delivery in the receiving app. Reopening MicRelay displays its menu. **Launch at login** controls launch at login independently of receiver control. Disabling control or quitting releases the receiver. End any ongoing dictation in the original app. To uninstall, turn off launch at login, quit, remove the app and revoke its permissions.
 
 ## Dictation and submission
+
+<img src="docs/settings-en.png" width="388" alt="MicRelay settings for dictation, Codex submission, double Fn, login, floating controls and receiver">
 
 Bring an app to the front and open **Settings…**. Find the app name under Dictation. Keep the global setting, force macOS Dictation or disable triggering in that app. Disabling triggers leaves the receiver under MicRelay control. Turn off the main switch to restore the original volume button. Select **Automatic** under **Default mode** to restore automatic routing.
 

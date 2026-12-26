@@ -1,19 +1,30 @@
-# MicRelay
+<p align="center"><img src="docs/icon.png" width="88" alt="带防风毛套的无线领夹麦克风图标"></p>
+<h1 align="center">MicRelay · 用麦克风按键控制 Mac 听写</h1>
+<p align="center"><strong>短按开始听写，再按结束。</strong></p>
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/roanpy/MicRelay/releases/tag/v1.1.0">下载 1.1.0 和校验文件</a> · <a href="SECURITY.md">安全说明</a> · <a href="LICENSE">MIT</a></p>
+<p align="center">macOS 14+　·　Apple Silicon &amp; Intel　·　简体中文与英文</p>
 
-<img src="docs/icon.png" width="88" alt="带防风毛套的无线领夹麦克风图标">
+把 **DJI Mic Mini 2** 的 USB 接收器插入 Mac，启用 MicRelay，就能用发射器的配对键在当前输入框听写。无需额外驱动或语音模型。
 
-**简体中文** · [English](README.en.md) · [安全说明](SECURITY.md) · [MIT 许可](LICENSE)
+- **在 Codex 里**，直接对当前对话说出需求。可选开启“再按提交”，只有输入框和听写工具栏通过检查才尝试发送。
+- **在 Antigravity 等其他应用里**，调用 macOS 听写，文字由你确认后手动发送。
+- **在电脑前**，也可以直接点悬浮按钮。随时从菜单栏关闭接管，恢复麦克风按键原有功能。
 
-把 DJI Mic Mini 2 发射器的配对键用作 Mac 听写开关。一个菜单栏小工具，无需额外驱动或语音模型。界面跟随系统语言显示简体中文或英文。
+> **安装包未经 Apple 公证**，macOS 可能阻止打开。
 
-**[下载 1.1.0 通用安装包及校验文件](https://github.com/roanpy/MicRelay/releases/tag/v1.1.0)** · macOS 14+ · Apple Silicon / Intel
+## 界面预览
 
-**本版使用临时签名，未经 Apple 公证。** macOS 可能阻止打开。请核对来源和校验值，如遇阻止，建议审查源码后在本机构建。自动提交默认关闭，首次使用请先在无敏感内容的对话中测试。
+<table>
+<tr><th>菜单栏</th><th>悬浮控制</th></tr>
+<tr>
+<td align="center"><img src="docs/menu.png" width="390" alt="MicRelay 菜单展示已关闭状态、启停、测试、悬浮窗、设置和退出"></td>
+<td align="center"><img src="docs/panel.png" width="368" alt="MicRelay 悬浮窗，左侧启用，中间拖动，右侧测试、菜单、收起与隐藏"><br><br><img src="docs/timer.png" width="368" alt="模拟 Codex 听写计时和再按提交提示"><br><br><img src="docs/compact.png" width="106" alt="收起后的麦克风按钮和展开箭头"></td>
+</tr>
+</table>
+
+右侧依次为关闭状态、模拟的 Codex 听写计时和收起后的悬浮窗。计时示例开启了“再按提交”，实际默认关闭。
 
 ## 悬浮控制
-
-<img src="docs/panel.png" width="368" alt="MicRelay 悬浮窗，左侧启用，中间拖动，右侧测试、菜单、收起与隐藏">
-<img src="docs/compact.png" width="106" alt="收起后的麦克风按钮和展开箭头">
 
 悬浮窗默认显示。空闲 5 秒后收起，鼠标悬停约半秒展开。按键测试和已确认的听写期间保持展开。要固定大小，在 **设置… → 通用** 关闭 **悬浮窗自动收放**，再用箭头选择大小。
 
@@ -22,8 +33,6 @@
 - **左侧大按钮**在关闭时启用接管，连接后执行与实体键相同的听写操作。测试时点它可结束测试。
 - **波形 / 暂停**在关闭时进入只计数测试，启用后可暂停接管。暂停不会停止目标应用正在进行的听写。
 - **更多（…）**打开同一份设置菜单。打开菜单会取消本轮待提交状态。
-
-<img src="docs/timer.png" width="368" alt="模拟 Codex 听写计时和再按提交提示">
 
 计时从识别到 Codex 听写工具栏开始。约 3 秒仍未确认时，请检查输入框和 ⌘⇧D。满 5 分钟后停止跟踪并取消待提交状态，已开始的听写请在 Codex 内确认。若提示核对发送结果，请先查看当前对话，MicRelay 不会重试提交或补发快捷键。
 
@@ -38,14 +47,7 @@
 | 按住 ⇧ Shift 点按菜单栏图标 | 进入或结束按键测试，只计数，不录音 |
 | 短按发射器配对键 | 开始听写，说完再短按一次 |
 
-菜单栏麦克风随菜单栏明暗切换，状态点保留颜色。Option 和 Shift 点按只对菜单栏图标生效。自动提交默认关闭，只能通过菜单单独确认开启。打开菜单会取消本轮待提交状态，菜单显示期间不触发听写。
-
-<details>
-<summary>查看 macOS 菜单</summary>
-
-<img src="docs/menu.png" width="390" alt="MicRelay 菜单展示已关闭状态、启停、测试、悬浮窗、设置和退出">
-
-</details>
+菜单栏麦克风随菜单栏明暗切换，状态点保留颜色。Option 和 Shift 点按只对菜单栏图标生效。自动提交默认关闭，须在设置中单独确认开启。打开菜单会取消本轮待提交状态，菜单显示期间不触发听写。
 
 ### 双击 Fn（可选）
 
@@ -58,6 +60,8 @@
 要恢复系统手势，请先关闭 MicRelay 的双击 Fn，再恢复原键盘设置。该功能尚待不同键盘和系统版本实测。
 
 ## 安装
+
+**本版使用临时签名，未经 Apple 公证。** macOS 可能阻止打开。请核对来源和校验值，如遇阻止，建议审查源码后在本机构建。自动提交默认关闭，首次使用请先在无敏感内容的对话中测试。
 
 从发布页下载 DMG 和同名 .sha256 文件。进入下载目录运行以下命令，显示 OK 后打开映像，把 MicRelay 拖至“应用程序”。更新前先退出并备份旧版，安装后推出映像。
 
@@ -93,6 +97,8 @@ open ~/Applications/MicRelay.app
 主开关、登录启动、应用模式、接收器和提交选项各自保存。关闭主开关或退出会释放接收器。已开启的目标应用听写需要自行结束。若要卸载，请先关闭登录启动、退出，再移走应用并撤销系统权限。
 
 ## 应用行为
+
+<img src="docs/settings.png" width="388" alt="MicRelay 设置页，包含听写方式、Codex 提交、双击 Fn、登录启动、悬浮窗和接收器">
 
 将目标应用放到前台，打开 MicRelay 的 **设置…**，在应用名称旁选择跟随全局、仅系统听写或停用听写。停用规则只阻止听写触发，若需恢复设备原始音量功能，请关闭主开关。在 **默认方式** 中选 **自动选择** 可恢复默认行为。
 
