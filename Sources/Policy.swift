@@ -77,3 +77,65 @@ enum MenuGesture {
         return option ? .toggle : .test
     }
 }
+
+enum PanelState: Equatable {
+    case off, waiting, blocked, testing(Int), ready, recording(Bool), requested, check
+
+    var display: (title: String, hint: String, icon: String) {
+        switch self {
+        case .off: return ("按键已关闭", "点按启用 MicRelay", "power")
+        case .waiting: return ("等待接收器", "点按重新检查连接", "arrow.clockwise")
+        case .blocked: return ("需要检查", "点按授权或重试", "lock.open")
+        case .testing(let count): return ("按键测试 · \(count)", "点按结束测试", "checkmark")
+        case .ready: return ("DJI 已连接", "点按切换听写", "mic.fill")
+        case .recording(true): return ("Codex 听写中", "点按结束并尝试提交", "paperplane.fill")
+        case .recording(false): return ("Codex 听写中", "点按结束，手动发送", "stop.fill")
+        case .requested: return ("请求已发出", "请查看当前应用", "mic.fill")
+        case .check: return ("请检查输入框", "点入输入框后重试", "arrow.clockwise")
+        }
+    }
+}
+
+// Fn is a modifier, also used in many system combinations. A tap must be
+// a clean press and release without any intervening ordinary key events.
+struct FnPair {
+    private var down: Double?
+    private var released: Double?
+    private var count: UInt32 = 0
+
+    mutating func observe(fn: Bool, pressed: Bool, modified: Bool, time: Double, keys: UInt32) -> Bool {
+        guard fn && !modified else { self = FnPair(); return false }
+        if pressed {
+            if down != nil || count != keys { released = nil }
+            down = time
+            count = keys
+            return false
+        }
+        guard let start = down, keys == count, (0..<0.38).contains(time - start)
+        else { self = FnPair(); return false }
+        down = nil
+        if let previous = released, (0.035...0.4).contains(start - previous) {
+            self = FnPair()
+            return true
+        }
+        released = time
+        return false
+    }
+}
+
+enum FnBinding {
+    case occupied, free, unknown
+    static func check(usage: Int?, enabled: Bool?, type: String?, params: [Int]?) -> Self {
+        guard let usage, let enabled else { return .unknown }
+        guard usage == 0 else { return .occupied }
+        if !enabled { return .free }
+        guard let type, let params, !params.isEmpty else { return .unknown }
+        if type == "modifier", let first = params.first {
+            return first & 0x800000 == 0 ? .free : .occupied
+        }
+        if type == "standard", params.count >= 3 {
+            return params[1] == 63 || params[2] & 0x800000 != 0 ? .occupied : .free
+        }
+        return .unknown
+    }
+}

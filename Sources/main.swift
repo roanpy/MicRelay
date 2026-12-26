@@ -10,6 +10,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     var permissionWatch: Timer?
     var feedback: Timer?
+    var sessionWatch: Timer?
+    private var floating: FloatingPanel?
+    private var transient: PanelState?
+    var panelShown: Bool { !defaults.bool(forKey: "panelHidden") }
+    private var panelState: PanelState {
+        if !enabled && !testing { return .off }
+        if !listening { return .blocked }
+        if testing { return .testing(taps) }
+        if !AXIsProcessTrusted() { return .blocked }
+        if !receiver.connected { return .waiting }
+        return transient ?? .ready
+    }
+    let fn = FnShortcut()
+    var fnEnabled: Bool { defaults.bool(forKey: "fnPair") }
     let voice = Dictation()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
@@ -21,7 +35,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var systemOnly: Bool { defaults.bool(forKey: "systemOnly") }
     var auto: Bool { defaults.bool(forKey: "submit") }
     lazy var receiver = USBReceiver(update: { [weak self] message in
-        self?.voice.reset()
+        self?.reset()
         self?.show(message)
     }, press: { [weak self] in self?.press() })
 
@@ -35,6 +49,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reset),
             name: NSWorkspace.willSleepNotification, object: nil)
         configure()
+        syncPanel()
         if !defaults.bool(forKey: "introduced") {
             defaults.set(true, forKey: "introduced")
             openMenu()
@@ -60,8 +75,53 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private weak var headerStatus: NSTextField?
     private weak var headerIcon: NSImageView?
     private var menuOpen = false
-    private func openMenu() {
-        guard !menuOpen, let button = item.button else { return }
+    @objc func togglePanel() {
+        defaults.set(panelShown, forKey: "panelHidden")
+        syncPanel()
+    }
+
+    func syncPanel() {
+        guard panelShown else {
+            floating?.orderOut(nil)
+            sessionWatch?.invalidate()
+            transient = nil
+            return
+        }
+        if floating == nil { floating = FloatingPanel(owner: self) }
+        floating?.restorePosition()
+        refreshPanel()
+        floating?.orderFrontRegardless()
+        if voice.observing { watchSession() }
+    }
+
+    private func refreshPanel() {
+        updateIcon()
+        guard panelShown else { return }
+        floating?.render(panelState, status: status)
+    }
+
+    @objc func panelAction() {
+        if let click = NSApp.currentEvent, click.type == .leftMouseUp, click.clickCount > 1 { return }
+        switch panelState {
+        case .off: toggle()
+        case .blocked, .waiting: retry()
+        case .testing: test()
+        case .ready, .check, .recording, .requested: press()
+        }
+    }
+
+    @objc func panelSecondary() {
+        if let click = NSApp.currentEvent, click.type == .leftMouseUp, click.clickCount > 1 { return }
+        if !enabled && !testing { test(); return }
+        testing = false
+        defaults.set(false, forKey: "enabled")
+        configure()
+    }
+
+    @objc func panelMenu(_ sender: NSButton) { openMenu(anchor: sender) }
+
+    private func openMenu(anchor: NSButton? = nil) {
+        guard !menuOpen, let button = anchor ?? item.button else { return }
         menuOpen = true
         reset()
         button.highlight(true)
@@ -70,49 +130,83 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: edge), in: button)
     }
 
-    private var statusSymbol: String {
-        if !listening { return (enabled || testing) ? "exclamationmark.triangle" : "mic.slash" }
-        if !receiver.connected { return "antenna.radiowaves.left.and.right.slash" }
-        return testing ? "waveform" : "mic.fill"
-    }
-
     private func updateIcon() {
         let button = item.button
-        button?.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: "MicRelay")
+        button?.image = MicMark.badged(color: statusColor)
         button?.toolTip = "MicRelay · " + status + "\n⌥ 点按启停  ·  ⇧ 点按测试"
         button?.setAccessibilityLabel("MicRelay，" + status)
         button?.title = testing ? " \(taps)" : ""
     }
 
-    @objc func reset() { voice.reset() }
-    func applicationWillTerminate(_ notification: Notification) { receiver.stop() }
+    @objc func reset() {
+        voice.reset()
+        fn.reset()
+        sessionWatch?.invalidate()
+        sessionWatch = nil
+        transient = nil
+        refreshPanel()
+    }
+
+    private func watchSession() {
+        sessionWatch?.invalidate()
+        guard voice.observing && panelShown else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        sessionWatch = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.panelShown, self.voice.observing else { timer.invalidate(); return }
+                let age = ProcessInfo.processInfo.systemUptime - start
+                if age < 300, let state = self.voice.activeState() {
+                    if self.transient != state {
+                        self.transient = state
+                        self.refreshPanel()
+                    }
+                } else if age > 3 {
+                    self.reset()
+                }
+            }
+        }
+    }
+    func applicationWillTerminate(_ notification: Notification) { fn.stop(); receiver.stop() }
     func show(_ text: String) {
         feedback?.invalidate()
         status = text
         updateIcon()
         menu.item(withTag: 101)?.title = text
         headerStatus?.stringValue = text
-        headerIcon?.image = item.button?.image
-        headerIcon?.contentTintColor = statusColor
+        headerIcon?.image = MicMark.appIcon
+        refreshPanel()
     }
 
+    private var lastAction = -1.0
     func press() {
         guard listening else { return }
         if testing {
             taps += 1
             show("收到短按 \(taps) 次 · 未触发听写")
         } else if enabled && !menuOpen && NSApp.modalWindow == nil {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastAction >= 0.35 else { return }
+            lastAction = now
             let result = voice.trigger(systemOnly: systemOnly, autoSend: auto)
+            transient = result.hasPrefix("已") ? .requested : .check
             show(result)
+            watchSession()
             // Indicate receipt in the status bar without activating a window.
             item.button?.title = result.hasPrefix("已") ? " ✓" : " !"
             feedback = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.item.button?.title = "" }
+                MainActor.assumeIsolated {
+                    self?.item.button?.title = ""
+                    if self?.transient == .requested {
+                        self?.transient = nil
+                        self?.refreshPanel()
+                    }
+                }
             }
         }
     }
 
     func configure(request: Bool = false) {
+        fn.stop()
         permissionWatch?.invalidate()
         permissionWatch = nil
         receiver.stop()
@@ -137,7 +231,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         receiver.productID = defaults.bool(forKey: "legacy") ? 0x4008 : 0x4011
         listening = receiver.start()
+        if listening && enabled && !testing && fnEnabled {
+            fn.start { [weak self] in self?.press() }
+        }
         updateIcon()
+        refreshPanel()
     }
 
     // Only poll while the user is granting a permission, for at most two minutes.
@@ -154,7 +252,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var statusColor: NSColor {
-        if !enabled && !testing { return .secondaryLabelColor }
+        if !enabled && !testing { return .systemGray }
+        if case .recording = transient { return .systemRed }
         if !listening || !receiver.connected { return .systemOrange }
         return testing ? .systemIndigo : .systemGreen
     }
@@ -165,8 +264,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let panel = NSView(frame: NSRect(x: 0, y: 0, width: 274, height: 58))
         let icon = NSImageView(frame: NSRect(x: 12, y: 12, width: 34, height: 34))
         icon.symbolConfiguration = .init(pointSize: 21, weight: .medium)
-        icon.image = item.button?.image
-        icon.contentTintColor = statusColor
+        icon.image = MicMark.appIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
         let title = NSTextField(labelWithString: "MicRelay")
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.frame = NSRect(x: 54, y: 29, width: 89, height: 20)
@@ -205,7 +304,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         add(enabled ? "关闭麦克风按键" : "启用麦克风按键", "power", #selector(toggle))
         add(testing ? "结束测试，恢复原设置" : "测试按键（不听写）", "waveform", #selector(test), testing)
-        if (enabled || testing) && !listening {
+        add("显示悬浮窗", "rectangle.on.rectangle", #selector(togglePanel), panelShown)
+        if (enabled || testing) && (!listening || panelState == .blocked) {
             add("授权并重新检查…", "lock.open", #selector(retry))
             if !USBReceiver.hasPermission || !testing && !AXIsProcessTrusted() {
                 add("打开权限设置…", "hand.raised", #selector(privacy))
@@ -215,6 +315,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("自动选择 · Codex 优先", "sparkles", #selector(useAuto), !systemOnly)
         add("始终用 macOS 听写", "keyboard", #selector(useSystem), systemOnly)
         if !systemOnly { add("Codex 再按提交", "paperplane", #selector(submit), auto) }
+        add(fnEnabled && FnShortcut.binding != .free ? "双击 Fn 暂停 · 请检查占用…" : "双击 Fn 控制听写…",
+            "globe", #selector(fnSettings), fnEnabled && FnShortcut.binding == .free)
         menu.addItem(.sectionHeader(title: "偏好设置"))
         add("登录时启动", "power.circle", #selector(login), SMAppService.mainApp.status == .enabled)
         if SMAppService.mainApp.status == .requiresApproval {
@@ -225,6 +327,35 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("使用说明与快捷操作…", "questionmark.circle", #selector(help))
         add("退出 MicRelay", "rectangle.portrait.and.arrow.right", #selector(quit))
 
+    }
+
+    @objc func fnSettings() {
+        if fnEnabled {
+            defaults.set(false, forKey: "fnPair")
+            fn.stop()
+            reset()
+            show("已关闭双击 Fn")
+            return
+        }
+        let prompt = NSAlert()
+        if FnShortcut.binding != .free {
+            prompt.messageText = "双击 Fn 已被占用或无法确认"
+            prompt.informativeText = "保留系统设置即可继续使用原有听写。若要改由 MicRelay 处理，请到键盘设置将听写快捷键改为其他组合，并将单按 Fn 或地球仪键设为无操作。然后再次点此选项。"
+            prompt.addButton(withTitle: "保留原设置")
+            prompt.addButton(withTitle: "打开键盘设置")
+            if prompt.runModal() == .alertSecondButtonReturn,
+               let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
+        prompt.messageText = "启用双击 Fn 控制听写？"
+        prompt.informativeText = "请确认其他工具未占用该手势。仅按键接管开启时监听修饰键变化，双击等同短按一次。若开启 Codex 再按提交，第二组双击可能提交当前消息。"
+        prompt.addButton(withTitle: "取消")
+        prompt.addButton(withTitle: "启用")
+        guard prompt.runModal() == .alertSecondButtonReturn, FnShortcut.binding == .free else { return }
+        defaults.set(true, forKey: "fnPair")
+        configure()
     }
 
     @objc func privacy() {
@@ -271,11 +402,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "MicRelay · 短按配对键"
         alert.informativeText = """
+        悬浮窗左侧大按钮启用或切换听写，拖动文字可移动，点箭头收起或展开。暂停只关闭按键接管，× 只隐藏悬浮窗，可从菜单栏恢复。
+
         点按菜单栏图标打开菜单。按住 Option 点按可启停，按住 Shift 点按可开始或结束按键测试。
+
+        双击 Fn 默认关闭。只有系统释放该手势并单独启用后，双击才相当于短按一次。
 
         首次启用请允许输入监控和辅助功能，按系统提示重开或选择授权并重新检查。测试模式只计数。
 
-        在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 使用 ⌘⇧D，其他应用使用系统听写，请在键盘设置启用听写并设为连按两次 Fn。
+        在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 使用 ⌘⇧D，其他应用使用系统听写，可从键盘设置启用系统听写。
 
         关闭或退出会释放接收器。已开始的听写请在原应用中结束。登录启动和提交选项分别保存。
         """
@@ -293,12 +428,13 @@ MainActor.assumeIsolated {
     let first = Controller(defaults: prefs)
     first.configure()
     first.menuNeedsUpdate(first.menu)
-    precondition(!first.enabled && !first.auto && !first.listening)
+    precondition(!first.enabled && !first.auto && !first.listening && !first.fnEnabled)
+    print("System Fn availability:", FnShortcut.binding)
     precondition(first.menu.item(withTitle: "Codex 再按提交") != nil)
     precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
     precondition(first.menu.item(withTag: 101)?.title == first.status)
     precondition(first.menu.item(withTitle: "启用麦克风按键") != nil)
-    precondition(first.item.button?.image != nil)
+    precondition(first.item.button?.image?.isTemplate == false)
     precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
     precondition(first.menu.items.filter { $0.badge != nil }.count == 2)
     precondition(first.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
@@ -306,11 +442,37 @@ MainActor.assumeIsolated {
     first.menuNeedsUpdate(first.menu)
     precondition(first.menu.item(withTitle: "结束测试，恢复原设置") != nil)
     first.testing = false
+    let panel = FloatingPanel(owner: first)
+    precondition(!panel.canBecomeKey && !panel.canBecomeMain)
+    precondition(panel.styleMask.contains(.nonactivatingPanel) && panel.level == .floating)
+    precondition(first.panelShown && first.menu.item(withTitle: "显示悬浮窗")?.state == .on)
+    first.togglePanel()
+    precondition(!first.panelShown && !first.enabled && !first.auto)
+    panel.toggleCompact()
+    precondition(panel.compact && panel.frame.width == 106)
+    let copy = FloatingPanel(owner: first)
+    precondition(copy.compact && copy.frame.width == 106)
+    panel.toggleCompact()
+    precondition(!panel.compact && panel.frame.width == 368)
+    let screen = NSRect(x: 0, y: 24, width: 1440, height: 800)
+    let left = NSRect(x: -1440, y: 24, width: 1440, height: 800)
+    let size = panel.frame.size
+    let saved = NSPoint(x: -700, y: 130)
+    precondition(FloatingPanel.placement(saved: saved, size: size, screens: [screen,left]) == saved)
+    let moved = FloatingPanel.placement(saved: saved, size: size, screens: [screen])!
+    precondition(screen.contains(NSRect(origin: moved, size: size)))
+    precondition(FloatingPanel.placement(saved: nil, size: size, screens: []) == nil)
+    for state in [PanelState.off, .blocked, .waiting, .ready, .recording(true), .recording(false),
+                  .testing(2), .requested, .check] {
+        panel.render(state, status: "Test")
+        let buttons = panel.contentView!.subviews.compactMap { $0 as? PanelButton }
+        precondition(buttons.count == 5 && buttons.allSatisfy { $0.image != nil && !$0.acceptsFirstResponder })
+    }
     first.useSystem()
     prefs.set(true, forKey: "submit")
     prefs.set(true, forKey: "enabled")
     let next = Controller(defaults: UserDefaults(suiteName: suite)!)
-    precondition(next.systemOnly && next.auto && next.enabled)
+    precondition(next.systemOnly && next.auto && next.enabled && !next.panelShown)
     next.toggle()
     precondition(!next.enabled && !next.listening && next.auto)
     next.menuNeedsUpdate(next.menu)

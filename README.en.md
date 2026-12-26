@@ -1,10 +1,25 @@
 # MicRelay
 
+<img src="docs/icon.png" width="88" alt="Wireless clip-on microphone with furry windscreen">
+
 [简体中文](README.md) · **English** · [Security](SECURITY.md) · [MIT license](LICENSE)
 
 Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your Mac. MicRelay lives in the menu bar and uses native macOS frameworks. It needs no extra driver or speech model.
 
-**0.1.2 preview** · The interface is in Simplified Chinese. The table below maps the menu labels to their actions. Verify your firmware and app combination before relying on automatic submission.
+**0.2.0 preview** · The interface is in Simplified Chinese. The table below maps the menu labels to their actions. Verify your firmware and app combination before relying on automatic submission.
+
+## Floating controls
+
+<img src="docs/panel.png" width="368" alt="MicRelay floating panel with a main button, a draggable label, button test, menu, collapse and hide controls">
+<img src="docs/compact.png" width="106" alt="Compact microphone button and expand arrow">
+
+The panel is visible by default. Click the right arrow to collapse it and the left arrow to expand. Drag the text or the gap between the compact buttons to move it. Its position and size mode are saved locally. Click × to hide it without disabling the receiver. Use **显示悬浮窗** in the menu bar to bring it back.
+
+- **Large button** enables control when off, triggers the same action as a transmitter tap when connected, and ends a button test.
+- **Waveform / pause** starts a count-only test when off or disables receiver control when on. End ongoing dictation in the target app.
+- **More (…)** opens the same menu and clears pending submission.
+
+The red dictation indicator requires a recognized Codex dictation toolbar in a session started by MicRelay. For macOS Dictation, the panel only reports the request. Panel clicks never open a new chat. Automatic submission remains off by default.
 
 ## Quick controls
 
@@ -15,7 +30,7 @@ Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your
 | ⇧ Shift-click the icon | Enter or leave button test mode. Only counts presses |
 | Tap the transmitter link button | Start dictation. Tap again to finish |
 
-The gestures work only on the menu bar icon. MicRelay registers no global hotkeys. Opening its menu clears pending submission and blocks dictation triggers while the menu is open.
+Option-click and Shift-click work only on the menu bar icon. Opening its menu clears pending submission and blocks dictation triggers while the menu is open.
 
 <details>
 <summary>Preview the macOS menu</summary>
@@ -23,6 +38,16 @@ The gestures work only on the menu bar icon. MicRelay registers no global hotkey
 <img src="docs/menu.png" width="390" alt="MicRelay menu with receiver control off, button test, dictation modes and login settings">
 
 </details>
+
+### Optional double Fn
+
+macOS keeps its native shortcut by default. To let MicRelay handle double Fn instead, check other apps for conflicting shortcuts first.
+
+1. In System Settings → Keyboard, assign Dictation a different shortcut and set a single Fn or Globe press to Do Nothing. MicRelay never edits these preferences.
+2. Enable receiver control and choose **双击 Fn 控制听写**. The app declines if macOS owns the shortcut or the preference state is unknown. It cannot detect every third-party binding.
+3. Tap Fn twice by itself to trigger one action. A second pair can end dictation and may submit if Codex submission is separately enabled. Chords, holds and button test mode do not trigger this shortcut.
+
+Turn off the MicRelay shortcut before restoring the original keyboard preferences. Physical keyboard support still needs testing across macOS versions.
 
 ## Build and install
 
@@ -57,7 +82,7 @@ A brief ✓ indicates an action request. An ! means you should check the menu. V
 | **始终用 macOS 听写** | Use macOS Dictation everywhere. Submit manually. |
 | **Codex 再按提交** | Opt in once to request submission on the second tap in Codex. Off by default. |
 
-Enable [Dictation](https://support.apple.com/guide/mac-help/mh40584/mac) in Keyboard settings and assign double Fn. MicRelay tries the Edit menu first, then double Fn. Custom shortcuts, unsupported languages, permissions and some editors can affect recognition. Use ordinary editable fields only.
+Enable [Dictation](https://support.apple.com/guide/mac-help/mh40584/mac) in Keyboard settings. MicRelay tries the Edit menu first. It only simulates double Fn when macOS still uses that binding. Custom shortcuts, unsupported languages, permissions and some editors can affect recognition. Use ordinary editable fields only.
 
 MicRelay never opens or switches chats. If focus is on the page, it looks for a single recognizable composer in the current window. Click your intended text field if it cannot identify one.
 

@@ -113,7 +113,16 @@ struct Focus: Equatable {
 @MainActor
 final class Dictation {
     private var pending: (focus: Focus, start: Double)?
-    func reset() { pending = nil }
+    private var observed: Focus?
+    func reset() { pending = nil; observed = nil }
+
+    // Only inspect the toolbar of a session started here. Never fetch transcript text.
+    var observing: Bool { observed != nil }
+    func activeState() -> PanelState? {
+        guard let observed, observed == Focus.current(), observed.dictationSend() != nil else { return nil }
+        let armed = pending.map { ProcessInfo.processInfo.systemUptime - $0.start < 300 } ?? false
+        return .recording(armed)
+    }
 
     func trigger(systemOnly: Bool, autoSend: Bool) -> String {
         guard let app = NSWorkspace.shared.frontmostApplication, AXIsProcessTrusted() else {
@@ -154,6 +163,7 @@ final class Dictation {
                 event.postToPid(pid)
             }
             if !starting { return "已请求停止听写，未自动提交" }
+            observed = focus
             return pending == nil ? "已请求听写 · 手动发送" : "已请求听写 · 再按提交"
         }
     }
@@ -172,7 +182,8 @@ final class Dictation {
                 }
             }
         }
-        // macOS default Dictation shortcut: double Fn. No Return or clipboard access.
+        // Never feed our own Fn listener or simulate a remapped system shortcut.
+        guard FnShortcut.nativeDoubleFn else { return "请在目标应用的编辑菜单启动听写" }
         guard Focus.current() == focus else { return "焦点变化，已取消" }
         for down in [true, false, true, false] {
             guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: down) else { break }

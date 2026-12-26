@@ -67,4 +67,28 @@ for option in [false,true] {
         }
     }
 }
+check(FnBinding.check(usage: 3, enabled: true, type: "modifier", params: [0x800000]) == .occupied)
+check(FnBinding.check(usage: 0, enabled: true, type: "modifier", params: [0x800000]) == .occupied)
+check(FnBinding.check(usage: 0, enabled: true, type: "standard", params: [0,42,0]) == .free)
+check(FnBinding.check(usage: nil, enabled: false, type: nil, params: nil) == .unknown)
+check(FnBinding.check(usage: 0, enabled: nil, type: nil, params: nil) == .unknown)
+check(FnBinding.check(usage: 0, enabled: true, type: "standard", params: [0,63,0]) == .occupied)
+var pair = FnPair()
+func tap(_ t: Double, _ duration: Double = 0.08, _ keys: UInt32 = 0, _ modified: Bool = false) -> Bool {
+    _ = pair.observe(fn: true, pressed: true, modified: modified, time: t, keys: keys)
+    return pair.observe(fn: true, pressed: false, modified: modified, time: t+duration, keys: keys)
+}
+check(!tap(1))
+check(tap(1.24))
+check(!tap(2))
+check(!tap(2.2,0.08,1))
+check(!tap(3))
+check(!tap(3.2,0.5))
+check(!tap(4))
+check(!tap(4.2,0.08,0,true))
+check(!tap(5))
+check(!tap(5.8))
+check(!pair.observe(fn:false, pressed:true, modified:false, time:5.9, keys:0))
+check(!tap(6))
+check(tap(6.25))
 print("\(count) checks passed")

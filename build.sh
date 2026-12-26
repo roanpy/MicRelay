@@ -13,6 +13,10 @@ fi
 app=.build/MicRelay.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 swiftc -target "$target" -O Sources/*.swift -o "$app/Contents/MacOS/MicRelay"
+mkdir -p .build/MicRelay.iconset
+swiftc -D ICON_BUILD -target "$target" Sources/MicMark.swift Tools/Icon/main.swift -o .build/icon
+.build/icon
+iconutil -c icns .build/MicRelay.iconset -o "$app/Contents/Resources/MicRelay.icns"
 cp Info.plist "$app/Contents/"
 cp ThirdParty/MicFlow-LICENSE LICENSE "$app/Contents/Resources/"
 codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"

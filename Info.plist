@@ -3,10 +3,11 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>MicRelay</string>
 <key>CFBundleIdentifier</key><string>io.github.roanpy.MicRelay</string>
+<key>CFBundleIconFile</key><string>MicRelay.icns</string>
 <key>CFBundleName</key><string>MicRelay</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.2</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSInputMonitoringUsageDescription</key><string>识别所选 DJI 接收器的配对键短按。</string>
