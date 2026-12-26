@@ -68,3 +68,12 @@ enum ComposerPolicy {
         return direct.count == 1 ? direct.first : nil
     }
 }
+
+enum MenuGesture {
+    case menu, toggle, test
+
+    static func resolve(option: Bool, shift: Bool, other: Bool) -> MenuGesture {
+        guard !other, option != shift else { return .menu }
+        return option ? .toggle : .test
+    }
+}

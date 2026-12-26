@@ -54,4 +54,17 @@ check(ComposerPolicy.canRecover(role: "AXWebArea"))
 check(ComposerPolicy.canRecover(role: "AXGroup"))
 check(!ComposerPolicy.canRecover(role: "AXTextField"))
 check(!ComposerPolicy.canRecover(role: "AXButton"))
+for option in [false,true] {
+    for shift in [false,true] {
+        for other in [false,true] {
+            let expected: MenuGesture
+            switch (option, shift, other) {
+            case (true,false,false): expected = .toggle
+            case (false,true,false): expected = .test
+            default: expected = .menu
+            }
+            check(MenuGesture.resolve(option: option, shift: shift, other: other) == expected)
+        }
+    }
+}
 print("\(count) checks passed")

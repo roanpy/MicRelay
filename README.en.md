@@ -1,0 +1,79 @@
+# MicRelay
+
+[简体中文](README.md) · **English** · [Security](SECURITY.md) · [MIT license](LICENSE)
+
+Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your Mac. MicRelay lives in the menu bar and uses native macOS frameworks. It needs no extra driver or speech model.
+
+**0.1.2 preview** · The interface is in Simplified Chinese. The table below maps the menu labels to their actions. Verify your firmware and app combination before relying on automatic submission.
+
+## Quick controls
+
+| Action | Result |
+| --- | --- |
+| Click or right-click the menu bar microphone | See the selected receiver, status and preferences |
+| ⌥ Option-click the icon | Toggle receiver control and leave test mode |
+| ⇧ Shift-click the icon | Enter or leave button test mode. Only counts presses |
+| Tap the transmitter link button | Start dictation. Tap again to finish |
+
+The gestures work only on the menu bar icon. MicRelay registers no global hotkeys. Opening its menu clears pending submission and blocks dictation triggers while the menu is open.
+
+<details>
+<summary>Preview the macOS menu</summary>
+
+<img src="docs/menu.png" width="390" alt="MicRelay menu with receiver control off, button test, dictation modes and login settings">
+
+</details>
+
+## Build and install
+
+Use macOS 14 or later and the Swift 6.2 toolchain. Review the source, build script and permission requirements first. These commands assume a fresh install.
+
+```sh
+git clone https://github.com/roanpy/MicRelay.git
+cd MicRelay
+./build.sh test
+./build.sh
+mkdir -p ~/Applications
+test ! -e ~/Applications/MicRelay.app && ditto .build/MicRelay.app ~/Applications/MicRelay.app
+open ~/Applications/MicRelay.app
+```
+
+Builds use an ad hoc signature by default and are not notarized. You can specify a stable signing identity with `SIGNING_IDENTITY`. To update, quit the app, back up the old bundle, and install the new build at the same path. macOS may require fresh permissions. To roll back, quit and restore the previous bundle.
+
+## First use
+
+1. Connect the USB receiver and pair the transmitter over 2.4 GHz. Select your audio input in macOS or the target app. MicRelay does not switch microphones.
+2. Choose **测试按键（不听写）** and grant Input Monitoring. Tap the link button. The counter should increase without changing system volume. Choose **结束测试，恢复原设置** to restore the previous mode.
+3. Choose **启用麦克风按键** to enable control and grant Accessibility. Reopen the app if requested. It checks for each requested permission for up to two minutes. Use **打开权限设置** for the relevant settings pane or **授权并重新检查** to retry.
+4. Tap and release in your current conversation. Speak, then tap again. [Holding the button for about two seconds can start hardware pairing](https://dl.djicdn.com/downloads/MIC_MINI_2/20260421/UM/MINI2_um_en2.pdf#page=12). MicRelay ignores signals held for at least 0.8 seconds and repeats less than 0.35 seconds apart. It cannot prevent hardware pairing.
+
+A brief ✓ indicates an action request. An ! means you should check the menu. Verify recording and delivery in the receiving app. Reopening MicRelay displays its menu. **登录时启动** controls launch at login independently of receiver control. Disabling control or quitting releases the receiver. End any ongoing dictation in the original app. To uninstall, turn off launch at login, quit, remove the app and revoke its permissions.
+
+## Dictation and submission
+
+| Mode | Behavior |
+| --- | --- |
+| **自动选择 · Codex 优先** | In the Codex desktop app (`com.openai.codex`), use ⌘⇧D. Antigravity and other apps use macOS Dictation with manual submission. |
+| **始终用 macOS 听写** | Use macOS Dictation everywhere. Submit manually. |
+| **Codex 再按提交** | Opt in once to request submission on the second tap in Codex. Off by default. |
+
+Enable [Dictation](https://support.apple.com/guide/mac-help/mh40584/mac) in Keyboard settings and assign double Fn. MicRelay tries the Edit menu first, then double Fn. Custom shortcuts, unsupported languages, permissions and some editors can affect recognition. Use ordinary editable fields only.
+
+MicRelay never opens or switches chats. If focus is on the page, it looks for a single recognizable composer in the current window. Click your intended text field if it cannot identify one.
+
+- On the first tap, character count and button labels help detect an empty composer. A detected draft or uncertain state leaves submission manual.
+- The second tap must occur at least 0.8 seconds and less than five minutes later. The process, window and editor must match. The adjacent toolbar must expose a dedicated dictation submit action or the exact Cancel dictation, Stop dictation and Send button group with an optional transcript visibility toggle. Only selected Chinese and English labels are supported.
+- A standalone Send button never qualifies. MicRelay does not simulate Return. Opening the menu, changing apps or modes, sleep and receiver disconnection clear pending submission. Use the app's own controls if the toolbar is unrecognized.
+- Accessibility cannot verify conversation identity, attachments or draft contents. Anything added during dictation may be submitted with the transcript.
+
+## Devices, privacy and testing
+
+The primary DJI USB ID is `2ca3:4011`. **使用旧款 DJI 4008（实验）** selects the experimental `2ca3:4008` profile. All matching receivers can be affected. Exclusive access to their consumer controls may suppress other media buttons. Only volume-up reports trigger actions. Direct Bluetooth, other vendors and battery readings are unsupported.
+
+MicRelay does not capture audio, connect to a network, store conversations or use the clipboard. The receiving app or OS handles speech and may use online services. See [Security](SECURITY.md).
+
+Run `./build.sh test` for policy and isolated menu checks, then `./build.sh` to build and verify the app signature. Test unplugging, reconnecting, normal keyboard volume keys, disabling control, launch at login, permission revocation and focus changes on real hardware. Use an authorized test conversation for submission. Report device IDs, versions, steps and observed results without private data. See [contribution guidelines](AGENTS.md).
+
+## License and credits
+
+[MIT](LICENSE). Retain the copyright and license notices when redistributing the software or substantial portions of it. The USB receiver code adapts [MicFlow](https://github.com/Lucas-learner/MicFlow/blob/75ca29a2a9c84d8db4403dfbefaeff70bc04291f/USBReceiver.swift) under its [original MIT license](ThirdParty/MicFlow-LICENSE). Changes include exclusive access, selectable product IDs, button filtering and tests. The legacy ID comes from [Handy DJI Mic Trigger](https://github.com/drpedapati/handy-dji-mic-trigger). Independent project with no vendor affiliation.

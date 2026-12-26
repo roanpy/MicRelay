@@ -9,6 +9,11 @@ final class USBReceiver {
     var productID = 0x4011
 
     private var manager: IOHIDManager?
+    var connected: Bool {
+        guard let manager, let devices = IOHIDManagerCopyDevices(manager) else { return false }
+        return CFSetGetCount(devices) > 0
+    }
+
     private var filter = PressFilter()
     private let update: (String) -> Void
     private let press: () -> Void

@@ -1,12 +1,34 @@
 # MicRelay
 
-把 DJI Mic Mini 2 发射器的配对键用作 Mac 听写开关。一个菜单栏小工具，无需额外驱动或语音模型。**0.1.1 实验版**，实体按键、目标应用和固件组合仍需实机验证。
+**简体中文** · [English](README.en.md) · [安全说明](SECURITY.md) · [MIT 许可](LICENSE)
+
+把 DJI Mic Mini 2 发射器的配对键用作 Mac 听写开关。一个菜单栏小工具，无需额外驱动或语音模型。**0.1.2 实验版**，实体按键、目标应用和固件组合仍需实机验证。
+
+## 快捷操作
+
+| 操作 | 效果 |
+| --- | --- |
+| 点按或右键点按菜单栏麦克风 | 查看所选设备、状态和设置 |
+| 按住 ⌥ Option 点按菜单栏图标 | 启用或关闭接管，退出测试模式 |
+| 按住 ⇧ Shift 点按菜单栏图标 | 进入或结束按键测试，只计数，不录音 |
+| 短按发射器配对键 | 开始听写，说完再短按一次 |
+
+快捷手势只对菜单栏图标生效，不注册全局快捷键。自动提交默认关闭，只能通过菜单单独确认开启。打开菜单会取消本轮待提交状态，菜单显示期间不触发听写。
+
+<details>
+<summary>查看 macOS 菜单</summary>
+
+<img src="docs/menu.png" width="390" alt="MicRelay 菜单展示已关闭状态、启停、测试、听写方式和登录启动选项">
+
+</details>
 
 ## 安装
 
-使用 macOS 14 或更高版本和 Swift 6.2 工具链。在项目目录运行以下命令。首次安装前确认目标位置没有同名应用。
+使用 macOS 14 或更高版本和 Swift 6.2 工具链。先获取源码，检查构建脚本和权限说明，再在项目目录运行构建命令。首次安装前确认目标位置没有同名应用。
 
 ```sh
+git clone https://github.com/roanpy/MicRelay.git
+cd MicRelay
 ./build.sh test
 ./build.sh
 mkdir -p ~/Applications
@@ -20,7 +42,7 @@ open ~/Applications/MicRelay.app
 
 1. 将接收器通过 USB 接到 Mac，发射器走 2.4 GHz。在系统或目标应用中选好输入设备。MicRelay 不切换麦克风。
 2. 点菜单栏麦克风 → **测试按键（不听写）**，允许输入监控。短按配对键，确认计数增加且音量不变。测试时临时接管按键，点“结束测试”恢复原设置。
-3. 勾选 **启用麦克风按键**，允许辅助功能。若系统要求退出重开，请重开后检查菜单。权限等待期间最多自动检查两分钟，也可手动重新检查。
+3. 点按 **启用麦克风按键**，允许辅助功能。若系统要求退出重开，请重开后检查菜单。权限等待期间最多自动检查两分钟，也可点菜单中的“打开权限设置”和“授权并重新检查”。
 4. 在当前对话里短按一下就松开，说完再短按一下。不要按住，[长按约两秒会进入硬件配对](https://dl.djicdn.com/downloads/MIC_MINI_2/20260421/UM/MINI2_um_en2.pdf#page=12)。软件忽略间隔不足 0.35 秒的重复信号与持续 0.8 秒以上的按键信号，无法阻止设备自身的配对操作。
 
 菜单栏短暂显示 ✓ 表示已请求操作，! 表示需要检查。点击菜单查看具体状态。录音和提交结果以目标应用为准。找不到菜单时可再次打开 MicRelay。
@@ -43,7 +65,7 @@ open ~/Applications/MicRelay.app
 
 - 开启时确认一次。第一次短按检查输入框字符数与操作按钮。检测到已有草稿或无法判断是否为空时，仍可听写，发送交给用户。
 - 第二次短按须间隔至少 0.8 秒且不到 5 分钟，并匹配原进程、窗口、输入框及紧邻的听写工具栏。支持专用听写提交标签，或依次包含「取消听写」「停止听写」「发送」的中英文按钮组，允许中间带实时转写显示开关。
-- 单独的发送按钮不会触发提交，不模拟回车。切换应用、睡眠、更改模式或断开接收器会清除待提交状态。若无法识别工具栏，请用 Codex 自带按钮结束听写。
+- 单独的发送按钮不会触发提交，不模拟回车。打开 MicRelay 菜单、切换应用、睡眠、更改模式或断开接收器会清除待提交状态。若无法识别工具栏，请用 Codex 自带按钮结束听写。
 - 辅助功能无法验证会话 ID、附件或草稿内容。听写中途添加的文字和附件也可能被发送。请在同一对话完成两次短按。
 
 ## 设备与隐私
@@ -60,4 +82,4 @@ open ~/Applications/MicRelay.app
 
 ## 许可与来源
 
-MIT。USB 接收器模块改编自 [MicFlow USBReceiver.swift](https://github.com/Lucas-learner/MicFlow/blob/75ca29a2a9c84d8db4403dfbefaeff70bc04291f/USBReceiver.swift)，保留[原许可](ThirdParty/MicFlow-LICENSE)。本项目增加独占打开、可选产品编号、单键过滤与测试。旧款设备编号参考 [Handy DJI Mic Trigger](https://github.com/drpedapati/handy-dji-mic-trigger)。本项目与设备和客户端厂商无隶属关系。
+采用 [MIT 许可证](LICENSE)。分发软件或其重要部分时，请保留版权声明及许可文本。USB 接收器模块改编自 [MicFlow USBReceiver.swift](https://github.com/Lucas-learner/MicFlow/blob/75ca29a2a9c84d8db4403dfbefaeff70bc04291f/USBReceiver.swift)，保留[原许可](ThirdParty/MicFlow-LICENSE)。本项目增加独占打开、可选产品编号、单键过滤与测试。旧款设备编号参考 [Handy DJI Mic Trigger](https://github.com/drpedapati/handy-dji-mic-trigger)。本项目与设备和客户端厂商无隶属关系。
