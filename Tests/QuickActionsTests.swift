@@ -12,6 +12,75 @@ func testQuickActions() {
         NSStatusBar.system.removeStatusItem(client.item)
     }
     let ui = Preferences(owner: client, app: nil)
+    // Trigger the real control on an isolated, initially disabled sound preference.
+    ui.show(.actions)
+    precondition(ui.cues.accessibilityRole() == .button && ui.cues.accessibilitySubrole() == .switch)
+    precondition(ui.cues.accessibilityPerformPress() && client.soundEnabled)
+    precondition(ui.cues.accessibilityValue() as? Bool == true)
+    ui.cues.performClick(nil)
+    precondition(!client.soundEnabled && ui.cues.state == .off)
+    ui.cues.isEnabled = false
+    precondition(!ui.cues.accessibilityPerformPress() && !client.soundEnabled)
+    ui.cues.isEnabled = true
+    ui.show(.general)
+    precondition(!ui.cues.accessibilityPerformPress())
+    if let close = ui.standardWindowButton(.closeButton), let root = ui.contentView {
+        root.layoutSubtreeIfNeeded()
+        let rect = close.convert(close.bounds, to: root)
+        precondition(root.bounds.contains(rect) && rect.minX > 6 && root.bounds.maxY - rect.maxY > 6)
+    }
+    // Shared rails across all three pages, independent of host appearance.
+    let switches = [ui.fn, ui.dji, ui.floating, ui.automatic, ui.login, ui.trial, ui.cues, ui.submit]
+    let fields: [NSControl] = [ui.record, ui.appRecord, ui.route, ui.rule, ui.targetPicker,
+                               ui.pin, ui.receiver, ui.busy, ui.timing, ui.bookmarkButton]
+    for control in switches {
+        precondition(control.frame.maxX == SettingsGrid.trailing)
+    }
+    for field in fields {
+        precondition(field.frame.minX == SettingsGrid.column && field.frame.maxX == SettingsGrid.trailing)
+    }
+    let deviceActions = [ui.test, ui.diagnose, ui.inputAccess]
+    precondition(ui.test.frame.minX == SettingsGrid.inset && ui.inputAccess.frame.maxX == SettingsGrid.trailing)
+    for button in deviceActions {
+        precondition(button.frame.size == ui.test.frame.size && button.frame.midY == ui.test.frame.midY)
+    }
+    precondition(ui.diagnose.frame.minX - ui.test.frame.maxX == ui.inputAccess.frame.minX - ui.diagnose.frame.maxX)
+    precondition(ui.recent.frame.minY > SettingsGrid.second.maxY && ui.recent.frame.maxY < SettingsGrid.first.minY)
+    precondition(ui.lensPreview.frame.maxX < ui.opacity.frame.minX)
+    precondition(ui.application.frame.maxX < ui.rule.frame.minX)
+    precondition(!client.soundEnabled && ui.cues.state == .off && !ui.capturingShortcut)
+    ui.cues.state = .on
+    ui.changeCues()
+    precondition(client.soundEnabled)
+    ui.cues.state = .off
+    ui.changeCues()
+    precondition(!client.soundEnabled && !client.auto)
+    precondition(RelayEvent.started.cue(source: .fn, enabled: true) == nil)
+    precondition(RelayEvent.started.cue(source: .receiver, enabled: false) == nil)
+    precondition(RelayEvent.started.cue(source: .receiver, enabled: true) == "Tink")
+    precondition(RelayEvent.stopped.cue(source: .receiver, enabled: true) == "Pop")
+    precondition(RelayEvent.rejected.cue(source: .receiver, enabled: true) == "Basso")
+    precondition(RelayEvent.result(.steerRequested) == .uncertain)
+    precondition(RelayEvent.result(.steered) == .steered)
+    precondition(InputHint.classify("Wireless Mic Rx") == nil && InputHint.classify("DJI Mic") == nil)
+    precondition(InputHint.classify(nil) == .missing && InputHint.classify("Laptop") == .other)
+    for i in 0..<19 { client.history.append(.started, source: .fn, now: Date(timeIntervalSince1970: Double(i))) }
+    precondition(client.history.entries.count == 15 && client.history.entries.first?.date.timeIntervalSince1970 == 4)
+    client.history.clear()
+    precondition(client.history.entries.isEmpty && data.object(forKey: "history") == nil)
+    precondition(client.recovery.next() == 0.8 && client.recovery.next() == 2 && client.recovery.next() == 5)
+    precondition(client.recovery.next() == nil)
+    let generation = client.receiverGeneration
+    let retry = DispatchWorkItem { fatalError("Unexpected retry") }
+    client.receiverRetry = retry
+    client.cancelRecovery()
+    precondition(retry.isCancelled && client.receiverRetry == nil && client.receiverGeneration != generation)
+    precondition(client.recovery.attempts == 0)
+    ui.beginRecording()
+    precondition(ui.capturingShortcut)
+    ui.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    precondition(!ui.capturingShortcut)
+    print("Activity, input hints, receiver recovery, sound and shortcut isolation passed")
     let codex = NativeApp.codex.rawValue, ag = NativeApp.antigravity.rawValue
     let fallback = Shortcut(code: 1, flags: [.control, .option, .shift])!
     let custom = Shortcut(code: 9, flags: [.control, .option, .shift])!
@@ -23,7 +92,7 @@ func testQuickActions() {
     data.set(codex, forKey: "fixedApp")
     precondition(client.triggerShortcut(front: ag) == custom)
     data.removeObject(forKey: "fixedApp")
-    ui.showAdvanced(true)
+    ui.show(.apps)
     ui.application.selectItem(at: ui.application.itemArray.firstIndex { $0.representedObject as? String == codex }!)
     ui.changeApplication()
     precondition(ui.appRecord.isEnabled && ui.appRecord.title == custom.title)
@@ -73,9 +142,23 @@ func testQuickActions() {
                             backing: .buffered, defer: false)
         panel.contentView = view
         try! renderPreview(view, name: "busy", folder: folder)
-        ui.showAdvanced(false)
+        ui.show(.apps)
+        try! renderThemes("codex", folder: folder)
+        data.set(codex, forKey: "fixedApp")
+        data.set(true, forKey: "fnPair")
+        ui.show(.general)
         ui.login.state = .off
-        try! renderPreview(ui.contentView!, name: "settings", folder: folder)
+        try! renderThemes("settings", folder: folder)
+        data.removeObject(forKey: "fnPair")
+        data.removeObject(forKey: "fixedApp")
+    }
+    @MainActor func renderThemes(_ name: String, folder: String) throws {
+        let saved = ui.appearance
+        defer { ui.appearance = saved }
+        for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
+            ui.appearance = NSAppearance(named: theme)
+            try renderPreview(ui.contentView!, name: name + suffix, folder: folder)
+        }
     }
     @MainActor func renderPreview(_ view: NSView, name: String, folder: String) throws {
         view.layoutSubtreeIfNeeded()
@@ -93,6 +176,39 @@ func testQuickActions() {
         let file = name + (Language.chinese ? "-zh.png" : "-en.png")
         try NSBitmapImageRep(data: canvas.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
     }
+    ui.show(.general)
+    precondition(ui.overview.targetButton.sendAction(ui.overview.targetButton.action, to: ui.overview.targetButton.target))
+    precondition(ui.sidebar.selection == .actions)
+    ui.show(.general)
+    precondition(ui.overview.finishButton.sendAction(ui.overview.finishButton.action, to: ui.overview.finishButton.target))
+    precondition(ui.sidebar.selection == .apps)
+    precondition(!ui.submit.isHiddenOrHasHiddenAncestor && !ui.bookmarkButton.isHiddenOrHasHiddenAncestor)
+    let timingBefore = client.delivery
+    precondition(ui.selectApp(ag, name: nil))
+    ui.changeApplication()
+    precondition(!ui.submit.isEnabled && ui.submit.isHidden && ui.busy.isHidden && ui.timing.isHidden && ui.bookmarkButton.isHidden)
+    ui.changeSubmit()
+    ui.busy.selectItem(at: BusyMode.queue.rawValue)
+    ui.changeBusy()
+    ui.timing.selectItem(at: Delivery.allCases.firstIndex(of: .ten)!)
+    ui.changeTiming()
+    precondition(client.auto && client.busyMode == .steer && client.delivery == timingBefore)
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        ui.refresh()
+        try! renderThemes("antigravity", folder: folder)
+    }
+    precondition(ui.selectApp(codex, name: nil))
+    ui.changeApplication()
+    precondition(ui.submit.state == .on && ui.busy.indexOfSelectedItem == BusyMode.steer.rawValue)
+    // Simulate a local change after drawing the settings. A stale control cannot write.
+    data.set([codex: "system"], forKey: "appRules")
+    ui.timing.selectItem(at: Delivery.allCases.firstIndex(of: .ten)!)
+    ui.changeTiming()
+    ui.busy.selectItem(at: BusyMode.queue.rawValue)
+    ui.changeBusy()
+    precondition(client.delivery == timingBefore && client.busyMode == .steer && !ui.submit.isEnabled)
+    data.set([ag: "antigravity"], forKey: "appRules")
+    ui.refresh()
     let stale = picker()!
     client.trial = true
     stale.selectedSegment = 0

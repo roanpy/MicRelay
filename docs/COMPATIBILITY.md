@@ -48,3 +48,25 @@ Run on macOS. The optional AX tests inspect only the child fixture and exit with
 真人验收请先关闭自动提交，在无敏感内容的临时输入框分别尝试启动、停止、切换焦点及拔插接收器。只在专用、获准发送的测试对话里验证提交。
 
 For live verification, keep submission off and use a disposable editor for start, stop, focus changes and receiver reconnection. Test submission only in a dedicated conversation with explicit permission.
+
+## Build 30
+
+**工程取舍 / Platform policy.** Apple Silicon 为主要验证环境。继续发布通用构建的前提是同一套源码和工具链能完成双架构验证。Intel 只做兼容维护，若 SDK 不再支持、依赖要求分叉或无法验证，再评估停止新构建。Rosetta 模拟运行不等于实体机验收。Apple Silicon is primary. Keep Intel as a compatibility target while one toolchain can build and verify both slices. No physical Intel Mac validation is implied.
+
+**外观 / Appearance.** macOS 26+ 搭配支持新 API 的 SDK 时，使用原生玻璃侧栏和展开面板材质。较早系统保留 AppKit 布局与矢量高光。水滴使用独立绘制的形状，保持贴边，点按时仅展开。降低透明度时使用不透明设置，减弱动态效果时停用弹性动画。静态预览不反映桌面背景的实时折射。Native glass requires macOS 26+ and a compatible SDK. Older systems keep the AppKit layout. The droplet is vector artwork. Check Reduce Transparency and Reduce Motion separately on device.
+
+### Windows 11 x64 可行性 / Feasibility
+
+**状态 / Status.** 只有只读检测工具，没有 Windows 客户端。以下是建议的实机验证顺序。The diagnostic is an inventory tool only. No Windows client, keyboard interception, speech processing or sending is provided.
+
+1. **普通快捷键和应用匹配。** 借鉴 [PowerToys Keyboard Manager](https://learn.microsoft.com/en-us/windows/powertoys/keyboard-manager) 的按应用配置，使用 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) 和 MOD_NOREPEAT。冲突时保留旧设置。前台进程、窗口和编辑器分别验证。不要把 macOS bundle ID、按键码或授权复制到 Windows。不要预设 Fn 可见。
+2. **手动听写。** 先在普通文本框中验证 [Win + H](https://support.microsoft.com/en-us/accessibility/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc)。需要联网、可用麦克风和输入焦点。按微软提供的听写控件停止，不依赖第二次按 Win + H。首阶段不自动提交。
+3. **设备核实。** 在 Windows 本机会话中用 64 位 Python 3 运行下方命令，分别记录未接入、接入、拔出和重连后的匹配集合数。只查询 [设备列表](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getrawinputdevicelist) 和 [HID 信息](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getrawinputdeviceinfow)。仅匹配 DJI 2CA3、4011 或 4008，消费控制页 0C、集合 01。不读取序列号、音频、按键报告、窗口或文本。0 表示未匹配，多于 1 不自动选择。[Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) 能区分设备，单独验证短按事件和系统音量副作用后再考虑接管。
+4. **提交保护。** 以后单独验证 [UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-uiautomationoverview) 对编辑器、空草稿、录音状态和唯一操作的可见性。因 [SendInput 的权限限制](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)，不对高权限窗口注入。不沿用 Mac 插队键，不提权补救，状态不明只保留文字。
+
+Run the first command with 64-bit Python in a local Windows session. Compare counts before connecting, after connecting, and after unplugging. A match only identifies a candidate HID collection. The second command tests synthetic data without accessing hardware. No third-party packages are required.
+
+~~~sh
+py -3 Tools/windows_probe.py
+python3 -B Tools/windows_probe.py --self-test
+~~~

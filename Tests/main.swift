@@ -59,6 +59,12 @@ for id in ["com.openai.codex","com.google.antigravity","com.apple.TextEdit"] { c
 let verifiedVersion = "26.1218.51550"
 let desktopOptions = "[desktop]\ncomposerEnterBehavior = \"enter\"\nfollowUpQueueMode = \"queue\"\n"
 check(CodexBinding.supportsAlternate(version: verifiedVersion, settings: desktopOptions))
+check(CodexBinding.steerCheck(version: verifiedVersion, binding: { true }, settings: { desktopOptions }) == .verified)
+check(CodexBinding.steerCheck(version: verifiedVersion, binding: { false }, settings: { fatalError() }) == .binding)
+check(CodexBinding.steerCheck(version: verifiedVersion, binding: { true }, settings: { nil }) == .settings)
+check(CodexBinding.steerCheck(version: verifiedVersion, binding: { true }, settings: { "" }) == .settings)
+check(CodexBinding.steerCheck(version: "unknown", binding: { fatalError() }, settings: { fatalError() }) == .version)
+check(CodexBinding.steerCheck(version: nil, binding: { fatalError() }, settings: { fatalError() }) == .version)
 for invalid in ["", desktopOptions + desktopOptions, desktopOptions.replacingOccurrences(of:"[desktop]",with:"[other]"),
                 desktopOptions.replacingOccurrences(of:"\"queue\"",with:"\"steer\""),
                 desktopOptions.replacingOccurrences(of:"\"enter\"",with:"\"cmdAlways\""),
@@ -547,7 +553,7 @@ for raw in [#"{"format":"MicRelay/1","rules":{"com.app":"system"},"submit":true}
             "[]", String(repeating: " ", count: RuleFile.limit) + String(decoding: exported, as: UTF8.self)] {
     check((try? RuleFile(data: Data(raw.utf8))) == nil)
 }
-func checkRuleMerge() {
+func checkRuleMerge() throws {
     let id = "io.github.roanpy.MicRelay.test." + UUID().uuidString
     let suite = UserDefaults(suiteName: id)!
     defer { suite.removePersistentDomain(forName: id) }
@@ -558,12 +564,12 @@ func checkRuleMerge() {
     let bookmark = UUID().uuidString
     suite.set(bookmark, forKey: "codexBookmark")
     suite.set(BusyMode.steer.rawValue, forKey: "busyMode")
-    systemExample.apply(to: suite)
+    try systemExample.plan(in: suite).apply(to: suite)
     check(suite.dictionary(forKey: "appRules")?[codexID] == nil)
     check(suite.dictionary(forKey: "appRules")?["com.apple.Notes"] as? String == "system")
     for toggle in [true,false] {
         suite.set(toggle, forKey: "submit")
-        imported.apply(to: suite)
+        try imported.plan(in: suite).apply(to: suite)
         check(suite.dictionary(forKey: "appShortcuts") as? [String:[Int]] == localKeys)
         check(suite.string(forKey: "codexBookmark") == bookmark)
         check(suite.integer(forKey: "busyMode") == BusyMode.steer.rawValue)
@@ -572,8 +578,48 @@ func checkRuleMerge() {
         check(suite.dictionary(forKey: "appRules")?["org.example.App"] as? String == "buttons")
         check(suite.object(forKey: "shortcut") == nil && suite.object(forKey: "enabled") == nil)
     }
+    let unchanged = try imported.plan(in: suite)
+    check(unchanged.added.isEmpty && unchanged.replaced.isEmpty)
+    let patch = try RuleFile(["org.new": "system", "org.other": "system"])
+    let plan = try patch.plan(in: suite)
+    check(plan.added == ["org.new"] && plan.replaced == ["org.other"])
+    let full = Dictionary(uniqueKeysWithValues: (1...100).map { ("org.app\($0)", "system") })
+    suite.set(full, forKey: "appRules")
+    check((try? plan.apply(to: suite)) == nil)
+    check((try? patch.plan(in: suite)) == nil)
+    check(suite.dictionary(forKey: "appRules") as? [String: String] == full)
+    let replaceOnly = try RuleFile(["org.app1": "disabled"]).plan(in: suite)
+    try replaceOnly.apply(to: suite)
+    check(suite.dictionary(forKey: "appRules")?.count == 100)
+    suite.set(["org.broken": false], forKey: "appRules")
+    check((try? patch.plan(in: suite)) == nil)
+    check(suite.dictionary(forKey: "appRules")?["org.broken"] as? Bool == false)
+
+    suite.set(true, forKey: "submit")
+    let codex = LocalSubmission.codex(suite)
+    check(codex.enabled && codex.delivery == .immediate && codex.mode == .steer)
+    codex.setTiming(.ten)
+    codex.setEnabled(false)
+    codex.setTiming(.five)
+    codex.setBusy(.queue)
+    check(!codex.enabled && codex.delivery == .ten && codex.mode == .steer)
+    codex.setEnabled(true)
+    check(suite.bool(forKey: "submit") && suite.string(forKey: "delivery") == Delivery.ten.rawValue)
+    check(LocalSubmission.forAdapter(.antigravity, defaults: suite) == nil)
+    for id: String? in [nil, codexID, codexID + ".Helper", NativeApp.antigravity.rawValue, "org.app1", "com.apple.Terminal"] {
+        for rule in AppRule.allCases {
+            for system in [true, false] {
+                for scoped in [true, false] {
+                    let profile = AppProfile(id: id, rule: rule, systemOnly: system, scoped: scoped, defaults: suite)
+                    let allowed = id == codexID && rule == .inherit && !system
+                    check((profile.submission?.enabled == true) == allowed)
+                    check(!profile.supportsBookmark || (id == codexID && profile.route == .codex))
+                }
+            }
+        }
+    }
 }
-checkRuleMerge()
+try checkRuleMerge()
 for command in ConversationCommand.names {
     check(ConversationCommand.index(["New Window",command], enabled:[true,true]) == 1)
     check(ConversationCommand.index([command], enabled:[false]) == nil)

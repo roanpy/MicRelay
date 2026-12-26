@@ -176,7 +176,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         return ok
     }
     fixtureAllowsAlternate = name.hasPrefix("alternate")
-    let trigger: Trigger = ["alternateDJI","queue","confirm","draft"].contains(name) ? .receiver : .fn
+    let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI"].contains(name) ? .receiver : .fn
     let auto = name != "manual"
     let timing: Delivery = ["confirm","alternateConfirm"].contains(name) ? .confirm : name == "ten" ? .ten :
         ["five","mutation","cancel"].contains(name) ? .five : .immediate
@@ -202,7 +202,16 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
                                      source: .fn, expected: focus, startOnly: true)
         guard !takeover.accepted, !other.observing else { return false }
     }
-    let stop = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger)
+    let stop: TriggerResult
+    if name.hasPrefix("swap") {
+        let other: Trigger = trigger == .fn ? .receiver : .fn
+        guard !voice.stopOnlyAfterSwitch(from: trigger, to: trigger, pid: focus.pid, route: fixtureHost.route).accepted,
+              !voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: getpid(), route: fixtureHost.route).accepted,
+              !voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: focus.pid, route: .disabled).accepted else { return false }
+        stop = voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: focus.pid, route: fixtureHost.route)
+    } else {
+        stop = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger)
+    }
     guard stop.accepted, voice.stopping else { print(name, "stop failed", stop.message); return false }
     #if SYNTHETIC_INPUT
     if name == "alternateClick" { FixtureInput.clickCount &+= 1 }
@@ -232,7 +241,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let expected: StopPhase? = ["send","five","ten","confirm"].contains(name) ? .returned :
-        ["manual","ag","custom","agButton","codexButton"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm"].contains(name) ? .steered :
+        ["manual","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm"].contains(name) ? .steered :
         name == "no-receipt" ? .sendRequested : name == "alternateNoReceipt" ? .steerRequested : nil
     let events = name.hasPrefix("alternate") && expected != nil ? "1,1,0,0,1" :
         expected == .returned || expected == .sendRequested ? "1,1,1,0,0" :
@@ -243,7 +252,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     fflush(stdout)
     return ok
 }
-var cases = ["alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","single","windows","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
+var cases = ["swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","single","windows","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
 cases += ["alternateClick","alternateKey","alternateModifier"]

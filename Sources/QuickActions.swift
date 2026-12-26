@@ -3,9 +3,9 @@ import AppKit
 // The menu changes local preferences or requests navigation. It has no
 // keyboard dispatch path and cannot grant permission to submit.
 extension Controller {
-    func setBusyMode(_ mode: BusyMode) {
-        guard auto, codexCanSubmit else { return }
-        defaults.set(mode.rawValue, forKey: "busyMode")
+    func setBusyMode(_ mode: BusyMode, for id: String? = NativeApp.codex.rawValue) {
+        guard !trial, let policy = profile(for: id).submission, policy.enabled else { return }
+        policy.setBusy(mode)
         reset()
     }
 

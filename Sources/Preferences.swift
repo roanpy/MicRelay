@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 // the preferences window receives focus.
 @MainActor
 final class Preferences: NSPanel, NSWindowDelegate {
+    private typealias Grid = SettingsGrid
     private unowned let owner: Controller
     let application = NSPopUpButton()
     private let addButton = NSButton()
@@ -14,19 +15,27 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private var appID: String? { application.selectedItem?.representedObject as? String }
     let route = NSPopUpButton()
     let rule = NSPopUpButton()
-    let submit = NSSwitch()
+    let submit = RelaySwitch()
     let busy = NSPopUpButton()
-    let fn = NSSwitch()
-    let dji = NSSwitch()
-    let floating = NSSwitch()
+    let fn = RelaySwitch()
+    let dji = RelaySwitch()
+    let floating = RelaySwitch()
     let test = NSButton()
     let diagnose = NSButton()
     let inputAccess = NSButton()
-    let pages = NSSegmentedControl()
+    let sidebar: SettingsSidebar
+    private let pageTitle = NSTextField(labelWithString: "")
+    private let pageDetail = NSTextField(labelWithString: "")
+    let overview = RuleOverview(frame: NSRect(x: Grid.page.minX, y: Grid.page.maxY + 6, width: Grid.page.width, height: 34))
+    let lensPreview = NSImageView()
+    private let footer = NSTextField(labelWithString: tr("更改自动保存", "Changes save automatically"))
+    private var finishCard: NSBox?
+    private var optionalSendRows = [NSView]()
+    private let opacityValue = NSTextField(labelWithString: "")
     let targetPicker = NSPopUpButton()
     let timing = NSPopUpButton()
     let pin = NSButton()
-    let trial = NSSwitch()
+    let trial = RelaySwitch()
     private let exportButton = NSButton()
     private let importButton = NSButton()
     private let targetHint = NSTextField(wrappingLabelWithString: "")
@@ -34,7 +43,11 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private let originalWindow: WindowLock?
     private let actions = NSView()
     private let general = NSView()
-    private let advanced = NSView()
+    private let apps = NSView()
+    private var sendRows = [NSView]()
+    private var linkRows = [NSView]()
+    private let manualTitle = NSTextField(labelWithString: "")
+    private let manualHint = NSTextField(wrappingLabelWithString: "")
     private let details = NSTextField(labelWithString: "")
     let record = NSButton()
     let appRecord = NSButton()
@@ -43,221 +56,284 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private let device = NSTextField(labelWithString: "")
     private let note = NSTextField(labelWithString: "")
     private var recordingKey = false
+    var capturingShortcut: Bool { recordingKey }
+    let cues = RelaySwitch()
+    let recent = NSButton()
     private var rules: [AppRule] {
         AppRule.choices(for: appID, systemOnly: owner.systemOnly, saved: owner.rule(for: appID))
     }
-    let automatic = NSSwitch()
-    let opacity = NSSlider(value: 88, minValue: 70, maxValue: 100, target: nil, action: nil)
+    let automatic = RelaySwitch()
+    let opacity = NSSlider(value: 88, minValue: 40, maxValue: 100, target: nil, action: nil)
     private let opacityLabel = NSTextField(labelWithString: "")
-    let login = NSSwitch()
+    let login = RelaySwitch()
     let receiver = NSPopUpButton()
-    let help = NSButton()
+    var help: NSButton { sidebar.help }
     private let approve = NSButton()
     private let fnLabel = NSTextField(labelWithString: "")
 
     init(owner: Controller, app: NSRunningApplication?) {
         self.owner = owner
+        sidebar = SettingsSidebar(owner: owner, height: Grid.window.height)
         let target = app?.processIdentifier == getpid() ? nil : app
         originalWindow = WindowLock.capture(target)
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 426, height: 480),
-                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        super.init(contentRect: Grid.window,
+                   styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         title = tr("MicRelay 设置", "MicRelay Settings")
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         delegate = self
+        titlebarAppearsTransparent = true
+        // Let AppKit inset the traffic lights and preserve their native hit targets.
+        toolbarStyle = .unified
+        titlebarSeparatorStyle = .none
+        toolbar = NSToolbar(identifier: "MicRelay.Settings")
+        toolbar?.allowsUserCustomization = false
+        titleVisibility = .hidden
         let root = contentView!
-        for page in [general, advanced, actions] {
-            page.frame = NSRect(x: 0, y: 35, width: 426, height: 384)
+        sidebar.install(in: root)
+        sidebar.onSelect = { [weak self] page in self?.show(page) }
+        pageTitle.font = .systemFont(ofSize: 22, weight: .bold)
+        pageTitle.frame = NSRect(x: Grid.page.minX - 2, y: Grid.page.maxY + 54, width: Grid.page.width, height: 32)
+        root.addSubview(pageTitle)
+        pageDetail.lineBreakMode = .byTruncatingTail
+        pageDetail.font = .systemFont(ofSize: 12)
+        pageDetail.textColor = .secondaryLabelColor
+        pageDetail.frame = NSRect(x: Grid.page.minX - 2, y: Grid.page.maxY + 23, width: Grid.page.width, height: 19)
+        root.addSubview(pageDetail)
+        overview.targetButton.target = self
+        overview.targetButton.action = #selector(editTarget)
+        overview.finishButton.target = self
+        overview.finishButton.action = #selector(editEffectiveRule)
+        root.addSubview(overview)
+        for page in [general, apps, actions] {
+            page.frame = Grid.page
             root.addSubview(page)
         }
-        pages.segmentCount = 3
-        pages.setLabel(tr("操作", "Actions"), forSegment: 2)
-        pages.setLabel(tr("常用", "General"), forSegment: 0)
-        pages.setLabel(tr("高级", "Advanced"), forSegment: 1)
-        pages.selectedSegment = 0
-        pages.target = self
-        pages.action = #selector(switchPage)
-        pages.frame = NSRect(x: 58, y: 431, width: 310, height: 28)
-        root.addSubview(pages)
-        advanced.isHidden = true
-        actions.isHidden = true
         var view = general
-        func group(_ title: String, _ top: CGFloat, extra: CGFloat = 0) {
+        @discardableResult
+        func group(_ title: String, _ symbol: String, _ rect: NSRect) -> GlassCard {
+            let y = Grid.heading(rect)
+            let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+            icon.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+            icon.contentTintColor = Grid.accent
+            icon.frame = NSRect(x: 1, y: y - 9, width: 18, height: 18)
+            icon.setAccessibilityElement(false)
+            view.addSubview(icon)
             let heading = NSTextField(labelWithString: title)
             heading.font = .systemFont(ofSize: 12, weight: .semibold)
-            heading.textColor = .secondaryLabelColor
-            heading.frame = NSRect(x: 24, y: top, width: 370, height: 18)
+            heading.textColor = .labelColor
+            heading.frame = NSRect(x: 22, y: y - 9, width: ceil(heading.intrinsicContentSize.width) + 4, height: 18)
             view.addSubview(heading)
-            let box = NSBox(frame: NSRect(x: 18, y: top - 133 - extra, width: 390, height: 126 + extra))
-            box.boxType = .custom
-            box.cornerRadius = 12
-            box.borderWidth = 1
-            box.borderColor = .separatorColor
-            box.fillColor = .controlBackgroundColor
+            let box = GlassCard(frame: rect)
             view.addSubview(box)
+            return box
+        }
+        func divider(_ y: CGFloat) {
+            let line = NSBox(frame: NSRect(x: Grid.inset, y: y, width: Grid.textWidth, height: 1))
+            line.boxType = .separator
+            view.addSubview(line)
+        }
+        func headerAction(_ button: NSButton, symbol: String, label: String, card: NSRect,
+                          trailing: CGFloat, action: Selector, primary: Bool = true) {
+            let color = primary ? Grid.accent : NSColor.secondaryLabelColor
+            button.title = label
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
+            button.isBordered = false
+            button.alignment = .right
+            button.contentTintColor = color
+            button.attributedTitle = NSAttributedString(string: label, attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: color
+            ])
+            button.target = self
+            button.action = action
+            button.sizeToFit()
+            let width = ceil(button.frame.width) + 6
+            button.frame = NSRect(x: trailing - width, y: Grid.heading(card) - 11, width: width, height: 22)
+            view.addSubview(button)
         }
         func row(_ text: String, _ control: NSControl, _ y: CGFloat, _ action: Selector,
                  _ field: NSTextField? = nil) {
             let label = field ?? NSTextField(labelWithString: "")
             label.stringValue = text
             label.lineBreakMode = .byTruncatingTail
-            label.frame = NSRect(x: 34, y: y - 9, width: control is NSSwitch ? 304 : 155, height: 19)
+            let end = control is RelaySwitch ? Grid.trailing - 68 : Grid.column - 10
+            label.frame = NSRect(x: Grid.inset - 2, y: y - 10, width: end - Grid.inset + 2, height: 19)
             label.toolTip = text
             view.addSubview(label)
             control.target = self
             control.action = action
             control.setAccessibilityLabel(text)
             control.sizeToFit()
-            let w: CGFloat = control is NSSwitch ? control.frame.width : 194
-            control.frame = NSRect(x: 393 - w, y: y - control.frame.height/2, width: w, height: control.frame.height)
+            let w: CGFloat = control is RelaySwitch ? control.frame.width : Grid.controlWidth
+            control.frame = NSRect(x: Grid.trailing - w, y: y - control.frame.height/2, width: w, height: control.frame.height)
             view.addSubview(control)
         }
-        group(tr("触发方式", "Triggers"), 350, extra: 22)
+        group(tr("触发方式", "Triggers"), "keyboard", Grid.first)
         record.title = tr("设置快捷键…", "Set shortcut…")
         record.bezelStyle = .rounded
-        row(tr("全局快捷键", "Global shortcut"), record, 320, #selector(beginRecording))
+        row(tr("全局快捷键", "Global shortcut"), record, 368, #selector(beginRecording))
         record.toolTip = tr("点按后输入组合键，删除键清除，Esc 取消。", "Click to record. Delete clears. Esc cancels.")
-        note.frame = NSRect(x: 32, y: 280, width: 365, height: 24)
-        note.font = .systemFont(ofSize: 11)
+        note.frame = Grid.text(334)
+        note.font = .systemFont(ofSize: 11.5)
         note.textColor = .secondaryLabelColor
         view.addSubview(note)
-        row(tr("双击 Fn", "Double Fn"), fn, 258, #selector(changeFn), fnLabel)
-        row(tr("DJI 麦克风按键", "DJI microphone button"), dji, 217, #selector(changeDJI))
-        group(tr("偏好", "Preferences"), 176, extra: 40)
-        row(tr("Codex 停止后自动发送", "Auto-send after dictation in Codex"), submit, 148, #selector(changeSubmit))
-        busy.addItems(withTitles: BusyMode.allCases.map(\.title))
-        row(tr("遇到排队或插队", "Queue or Steer"), busy, 108, #selector(changeBusy))
-        busy.toolTip = tr("插队引导优先用插队按钮。仅显示排队时，核实 Codex 设置后用一次 ⌘Return。", "Steer uses the Steer button or one verified ⌘Return when only Queue is shown.")
-        row(tr("登录时启动", "Launch at login"), login, 66, #selector(changeLogin))
+        divider(323)
+        row(tr("双击 Fn", "Double Fn"), fn, 301, #selector(changeFn), fnLabel)
+        row(tr("DJI 麦克风按键", "DJI microphone button"), dji, 261, #selector(changeDJI))
+        group(tr("悬浮窗与启动", "Floating control and startup"), "macwindow", Grid.second)
+        row(tr("显示悬浮按钮", "Show floating button"), floating, 166, #selector(changeFloating))
+        row(tr("空闲时收起悬浮窗", "Collapse when idle"), automatic, 121, #selector(changePanelMode))
+        opacity.isContinuous = true
+        row(tr("浮窗不透明度", "Panel opacity"), opacity, 76, #selector(changeOpacity), opacityLabel)
+        refreshLensPreview()
+        lensPreview.imageScaling = .scaleProportionallyUpOrDown
+        lensPreview.frame = NSRect(x: Grid.column, y: 60, width: 32, height: 32)
+        lensPreview.toolTip = tr("空闲图标预览", "Idle icon preview")
+        view.addSubview(lensPreview)
+        opacity.frame.origin.x = lensPreview.frame.maxX + 8
+        opacity.frame.size.width = Grid.trailing - 48 - opacity.frame.minX
+        opacityValue.alignment = .right
+        opacityValue.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        opacityValue.frame = NSRect(x: Grid.trailing - 42, y: 67, width: 44, height: 18)
+        view.addSubview(opacityValue)
+        opacity.toolTip = tr("图标与水滴同步调整。文字背景至少 70%，录音操作保持清晰。", "Adjusts the icon and droplet. Text background stays at least 70%. Recording controls stay clear.")
+        divider(53)
+        row(tr("登录时启动", "Launch at login"), login, 31, #selector(changeLogin))
         approve.title = tr("前往批准…", "Approve…")
         approve.bezelStyle = .rounded
         approve.target = owner
         approve.action = #selector(Controller.approve)
-        approve.frame = NSRect(x: 212, y: 50, width: 124, height: 32)
+        approve.frame = NSRect(x: Grid.column, y: 15, width: 124, height: 32)
         view.addSubview(approve)
-        row(tr("显示悬浮按钮", "Show floating button"), floating, 24, #selector(changeFloating))
 
-        view = advanced
-        group(tr("应用规则", "App rules"), 350, extra: 40)
+        view = apps
+        group(tr("听写方式", "Dictation"), "waveform", Grid.first)
         route.addItems(withTitles: [tr("自动选择", "Automatic"), tr("仅 macOS 听写", "macOS Dictation only"), tr("仅已启用的应用", "Enabled apps only")])
-        row(tr("默认方式", "Default mode"), route, 322, #selector(changeRoute))
-        for (button, symbol, label, x) in [
-            (addButton, "plus.circle", tr("添加应用…", "Add app…"), 294),
-            (removeButton, "minus.circle", tr("移除规则", "Remove rule"), 191)
-        ] {
-            button.title = label
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            button.imagePosition = .imageLeading
-            button.isBordered = false
-            button.contentTintColor = button === addButton ? .linkColor : .secondaryLabelColor
-            button.attributedTitle = NSAttributedString(string: label, attributes: [
-                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                .foregroundColor: button === addButton ? NSColor.linkColor : NSColor.secondaryLabelColor
-            ])
-            button.target = self
-            button.action = button === addButton ? #selector(chooseApp) : #selector(removeRule)
-            button.frame = NSRect(x: x, y: 348, width: 100, height: 22)
-            view.addSubview(button)
-        }
+        row(tr("全局范围", "Global scope"), route, 365, #selector(changeRoute))
+        headerAction(addButton, symbol: "plus.circle", label: tr("添加应用…", "Add app…"),
+                     card: Grid.first, trailing: Grid.page.width, action: #selector(chooseApp))
+        headerAction(removeButton, symbol: "minus.circle", label: tr("移除规则", "Remove rule"),
+                     card: Grid.first, trailing: addButton.frame.minX - 12, action: #selector(removeRule), primary: false)
+        divider(341)
         if let target, let id = target.bundleIdentifier, Route.configurable(id) {
             originalAppID = id
             selectApp(id, name: target.localizedName)
-        } else {
-            insertApp(tr("选择应用", "Select app"), id: nil)
         }
         for app in NativeApp.presets { insertApp(app.name, id: app.rawValue) }
         for id in owner.configuredIDs where Route.configurable(id) && item(for: id) == nil {
             let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
             insertApp(url.map { FileManager.default.displayName(atPath: $0.path) } ?? id, id: id)
         }
-        application.selectItem(at: 0)
+        if let id = owner.fixedID, let option = item(for: id) { application.select(option) }
+        else { application.selectItem(at: 0) }
         application.target = self
         application.action = #selector(changeApplication)
         application.setAccessibilityLabel(tr("应用", "App"))
-        application.frame = NSRect(x: 31, y: 275, width: 161, height: 26)
+        application.frame = NSRect(x: Grid.inset, y: 303, width: Grid.column - Grid.inset - 12, height: 26)
         view.addSubview(application)
         rule.target = self
         rule.action = #selector(changeRule)
         rule.setAccessibilityLabel(tr("听写方式", "Dictation mode"))
-        rule.frame = NSRect(x: 199, y: 275, width: 194, height: 26)
+        rule.frame = NSRect(x: Grid.column, y: 303, width: Grid.controlWidth, height: 26)
         view.addSubview(rule)
         appRecord.bezelStyle = .rounded
         appRecord.title = tr("跟随全局", "Use global")
         appRecord.toolTip = tr("仅替换此应用的触发键。点按录入，删除键恢复全局。固定目标时在所有应用中使用目标的组合键。", "Overrides this app’s trigger. Click to record, Delete to inherit. A fixed target uses its shortcut across apps.")
-        row(tr("应用快捷键", "App shortcut"), appRecord, 255, #selector(beginAppRecording))
-        row(tr("空闲时收起悬浮窗", "Collapse when idle"), automatic, 222, #selector(changePanelMode))
-        opacity.isContinuous = true
-        row(tr("浮窗不透明度", "Panel opacity"), opacity, 190, #selector(changeOpacity), opacityLabel)
-        opacity.toolTip = tr("只调整背景。系统开启降低透明度时保持不透明。", "Background only. Reduce Transparency keeps it opaque.")
-        group(tr("设备与权限", "Devices and access"), 149, extra: 6)
+        row(tr("应用快捷键", "App shortcut"), appRecord, 267, #selector(beginAppRecording))
+
+        finishCard = group(tr("结束与发送", "Finish and send"), "paperplane", Grid.second)
+        let firstSend = view.subviews.count
+        row(tr("停止后自动发送", "Auto-send after dictation"), submit, 169, #selector(changeSubmit))
+        let firstOptional = view.subviews.count
+        busy.addItems(withTitles: BusyMode.allCases.map(\.title))
+        row(tr("任务进行中", "When busy"), busy, 131, #selector(changeBusy))
+        busy.toolTip = tr("插队引导优先用插队按钮。仅显示排队时，核实 Codex 设置后用一次 ⌘Return。", "Steer uses the Steer button or one verified ⌘Return when only Queue is shown.")
+        timing.addItems(withTitles: Delivery.allCases.map(\.title))
+        row(tr("提交时机", "Send timing"), timing, 93, #selector(changeTiming))
+        optionalSendRows = Array(view.subviews.dropFirst(firstOptional))
+        timingHint.frame = Grid.text(12)
+        timingHint.font = .systemFont(ofSize: 11.5)
+        timingHint.textColor = .secondaryLabelColor
+        timingHint.lineBreakMode = .byTruncatingTail
+        view.addSubview(timingHint)
+        sendRows = Array(view.subviews.dropFirst(firstSend))
+        let firstLink = view.subviews.count
+        bookmarkButton.bezelStyle = .rounded
+        bookmarkButton.title = tr("设置链接…", "Set link…")
+        row(tr("常用对话", "Saved chat"), bookmarkButton, 55, #selector(editBookmark))
+        linkRows = Array(view.subviews.dropFirst(firstLink))
+        manualTitle.frame = Grid.text(154, 19)
+        manualTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        view.addSubview(manualTitle)
+        manualHint.frame = Grid.text(100, 48)
+        manualHint.font = .systemFont(ofSize: 12)
+        manualHint.textColor = .secondaryLabelColor
+        view.addSubview(manualHint)
+
+        view = actions
+        group(tr("控制目标", "Target"), "scope", Grid.first)
+        row(tr("目标应用", "Application"), targetPicker, 370, #selector(changeTarget))
+        pin.bezelStyle = .rounded
+        row(tr("窗口定位", "Window"), pin, 333, #selector(changePin))
+        targetHint.frame = Grid.text(283, 32)
+        targetHint.font = .systemFont(ofSize: 11.5)
+        targetHint.textColor = .secondaryLabelColor
+        view.addSubview(targetHint)
+        divider(280)
+        row(tr("仅测试启停（退出后恢复）", "Test without sending until quit"), trial, 259, #selector(changeTrial))
+
+        group(tr("设备与权限", "Devices and access"), "dot.radiowaves.left.and.right", Grid.second)
+        headerAction(recent, symbol: "clock.arrow.circlepath", label: tr("最近操作…", "Recent activity…"),
+                     card: Grid.second, trailing: Grid.page.width, action: #selector(showHistory))
         receiver.addItems(withTitles: ReceiverProfile.supported.map { $0.title })
-        row(tr("接收器", "Receiver"), receiver, 121, #selector(changeReceiver))
+        row(tr("接收器", "Receiver"), receiver, 170, #selector(changeReceiver))
         for (i, label) in [device, details].enumerated() {
-            label.frame = NSRect(x: 34, y: 84 - 20 * i, width: 360, height: 18)
+            label.frame = Grid.text(133 - 20 * CGFloat(i))
             label.font = .systemFont(ofSize: 12)
             label.textColor = .secondaryLabelColor
             label.lineBreakMode = .byTruncatingTail
             view.addSubview(label)
         }
-        for (i, button) in [test, diagnose, inputAccess].enumerated() {
-            button.frame = NSRect(x: 28 + 124 * i, y: 23, width: 122, height: 32)
+        let buttons = [test, diagnose, inputAccess]
+        let gap: CGFloat = 9
+        let width = (Grid.textWidth - CGFloat(buttons.count - 1) * gap) / CGFloat(buttons.count)
+        for (i, button) in buttons.enumerated() {
+            button.frame = NSRect(x: Grid.inset + CGFloat(i) * (width + gap), y: 69, width: width, height: 28)
             button.bezelStyle = .rounded
+            button.controlSize = .regular
             button.target = i == 0 ? self : owner
             button.action = [#selector(testButton), #selector(Controller.openAccessibility), #selector(Controller.openInput)][i]
-            button.font = .systemFont(ofSize: 12)
+            button.font = .systemFont(ofSize: 11.5, weight: .medium)
             view.addSubview(button)
         }
+        divider(53)
+        row(tr("DJI 提示音", "DJI sounds"), cues, 31, #selector(changeCues))
+        cues.toolTip = tr("默认关闭。短音提示听写和结束状态，扬声器声音可能被麦克风收录。", "Off by default. Status sounds may be picked up by the mic.")
         diagnose.title = tr("辅助功能…", "Accessibility…")
         inputAccess.title = tr("输入监控…", "Input Monitoring…")
         diagnose.toolTip = tr("打开隐私与安全 → 系统与 App 保护覆盖（辅助功能）", "Open Accessibility in Privacy & Security")
-        view = actions
-        group(tr("控制目标", "Target"), 350, extra: 14)
-        row(tr("目标应用", "Application"), targetPicker, 318, #selector(changeTarget))
-        pin.bezelStyle = .rounded
-        row(tr("窗口定位", "Window"), pin, 278, #selector(changePin))
-        bookmarkButton.bezelStyle = .rounded
-        bookmarkButton.title = tr("设置链接…", "Set link…")
-        row(tr("Codex 常用对话", "Saved Codex chat"), bookmarkButton, 244, #selector(editBookmark))
-        targetHint.frame = NSRect(x: 34, y: 204, width: 359, height: 26)
-        targetHint.font = .systemFont(ofSize: 10.5)
-        targetHint.textColor = .secondaryLabelColor
-        view.addSubview(targetHint)
-
-        group(tr("Codex 停止后", "After Codex dictation"), 174, extra: -9)
-        timing.addItems(withTitles: Delivery.allCases.map(\.title))
-        row(tr("提交时机", "Send timing"), timing, 141, #selector(changeTiming))
-        row(tr("仅测试启停（退出后恢复）", "Test without sending until quit"), trial, 105, #selector(changeTrial))
-        timingHint.frame = NSRect(x: 34, y: 60, width: 360, height: 18)
-        timingHint.font = .systemFont(ofSize: 11.5)
-        timingHint.textColor = .secondaryLabelColor
-        timingHint.lineBreakMode = .byTruncatingTail
-        view.addSubview(timingHint)
         for (i, button) in [importButton, exportButton].enumerated() {
-            button.title = i == 0 ? tr("导入应用规则…", "Import app rules…") : tr("导出应用规则…", "Export app rules…")
+            button.title = i == 0 ? tr("导入规则…", "Import rules…") : tr("导出规则…", "Export rules…")
             button.bezelStyle = .rounded
-            button.frame = NSRect(x: 18 + i * 198, y: 6, width: 191, height: 32)
+            button.frame = NSRect(x: Grid.page.minX + CGFloat(i) * 148, y: 12, width: 138, height: 32)
             button.target = self
             button.action = i == 0 ? #selector(importRules) : #selector(exportRules)
-            view.addSubview(button)
+            root.addSubview(button)
         }
-        help.title = tr("帮助与版本更新…", "Help and updates…")
-        help.bezelStyle = .inline
-        help.target = owner
-        help.action = #selector(Controller.help)
-        help.sizeToFit()
-        help.setFrameOrigin(NSPoint(x: 20, y: 10))
-        root.addSubview(help)
-        let quit = NSButton(title: tr("退出 MicRelay", "Quit MicRelay"), target: owner, action: #selector(Controller.quit))
-        quit.bezelStyle = .inline
-        quit.sizeToFit()
-        quit.setFrameOrigin(NSPoint(x: 194, y: 10))
-        root.addSubview(quit)
+        footer.frame = NSRect(x: Grid.page.minX - 2, y: 19, width: 276, height: 18)
+        footer.font = .systemFont(ofSize: 11)
+        footer.textColor = .secondaryLabelColor
+        root.addSubview(footer)
         let done = NSButton(title: tr("完成", "Done"), target: self, action: #selector(finish))
         done.bezelStyle = .rounded
         done.keyEquivalent = "\r"
-        done.frame = NSRect(x: 316, y: 4, width: 96, height: 34)
+        done.frame = NSRect(x: Grid.page.maxX - 92, y: 11, width: 92, height: 34)
         root.addSubview(done)
-        refresh()
+        show(.general)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshOpacityLabel),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
     private func item(for id: String) -> NSMenuItem? {
@@ -314,10 +390,16 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
 
     #if SMOKE_TEST
-    // Render just the app rules. Never include device names or live permissions.
-    func exportRulesPreview(directory: String, actionsPage: Bool = false) {
-        let view = actionsPage ? actions : advanced
-        let frame = actionsPage ? view.bounds : NSRect(x: 0, y: 172, width: 426, height: 212)
+    // Render synthetic values only. Never include device names or live permissions.
+    func exportRulesPreview(directory: String, actionsPage: Bool = false, variant: String = "") {
+        let view = contentView!
+        if actionsPage {
+            device.stringValue = tr("系统默认输入 · 示例麦克风", "Default input · Example microphone")
+            details.stringValue = tr("辅助功能与输入监控 · 示例", "Accessibility and Input Monitoring · Example")
+            test.title = tr("测试 DJI 按键", "Test DJI button")
+        }
+        defer { refresh() }
+        let frame = view.bounds
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
         let capture = view.bitmapImageRepForCachingDisplay(in: frame)!
@@ -332,22 +414,37 @@ final class Preferences: NSPanel, NSWindowDelegate {
                      from: NSRect(origin: .zero, size: capture.size), operation: .sourceOver,
                      fraction: 1, respectFlipped: false, hints: nil)
         canvas.unlockFocus()
-        let file = (actionsPage ? "actions" : "rules") + (Language.chinese ? "-zh.png" : "-en.png")
+        let file = (actionsPage ? "actions" : "rules") + variant + (Language.chinese ? "-zh.png" : "-en.png")
         let png = NSBitmapImageRep(data: canvas.tiffRepresentation!)!.representation(using: .png, properties: [:])!
         try! png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(file))
     }
     #endif
 
-    func showAdvanced(_ show: Bool) {
-        recordingKey = false
-        pages.selectedSegment = show ? 1 : 0
-        switchPage()
+    @objc private func editTarget() { show(.actions) }
+    @objc private func editEffectiveRule() {
+        if owner.trial || owner.testing || (owner.needsLock && owner.windowLock?.valid != true) {
+            show(.actions)
+            return
+        }
+        if let id = owner.fixedID ?? originalAppID { selectApp(id, name: nil) }
+        show(.apps)
     }
-    @objc func switchPage() {
+
+    func show(_ page: SettingsPage) {
         recordingKey = false
-        general.isHidden = pages.selectedSegment != 0
-        advanced.isHidden = pages.selectedSegment != 1
-        actions.isHidden = pages.selectedSegment != 2
+        recordingApp = nil
+        sidebar.selection = page
+        footer.isHidden = page == .apps
+        importButton.isHidden = page != .apps
+        exportButton.isHidden = page != .apps
+        overview.isHidden = page != .general
+        pageDetail.isHidden = page == .general
+        pageTitle.stringValue = page.title
+        pageDetail.stringValue = page.detail
+        pageDetail.toolTip = nil
+        general.isHidden = page != .general
+        apps.isHidden = page != .apps
+        actions.isHidden = page != .actions
         refresh()
     }
 
@@ -384,25 +481,50 @@ final class Preferences: NSPanel, NSWindowDelegate {
                 : tr("原窗口已失效。请解除锁定，在目标窗口打开设置后重新锁定。", "Window unavailable. Unlock, then open settings from the desired window and lock again.")
         } else if let id = owner.fixedID {
             targetHint.stringValue = owner.route(for: id) == .disabled
-                ? tr("此应用已停用。请在高级页启用，或选择跟随前台。", "App disabled. Enable it in Advanced or follow the active app.")
+                ? tr("此应用已停用。请在“应用规则”页启用，或选择跟随前台。", "App disabled. Enable it in App rules or follow the active app.")
                 : tr("其他应用在前台时也会接管按键并切换到目标。首次启动需选好输入框再按。", "Triggers work across apps and bring this app forward. After launch, focus the editor and press again.")
         } else {
-            targetHint.stringValue = tr("仅控制前台已启用的应用。可在高级页添加应用。锁定时请从目标窗口打开设置。", "Control enabled apps in front. Add apps in Advanced. To lock a window, open settings from that window.")
+            targetHint.stringValue = tr("仅控制已启用的前台应用。要锁定窗口，请从目标窗口打开设置。", "Only enabled apps respond. To lock a window, open settings from it.")
         }
         trial.state = owner.trial ? .on : .off
-        timing.isEnabled = submit.isEnabled && owner.auto && !owner.trial
-        timing.selectItem(at: Delivery.allCases.firstIndex(of: owner.delivery) ?? 0)
+        exportButton.isEnabled = owner.defaults.dictionary(forKey: "appRules")?.isEmpty == false
+        exportButton.toolTip = tr("仅导出“应用规则”页单独设置的规则，不含默认项。", "Only explicit rules in App rules are exported.")
+    }
+
+    private func refreshProfile() {
+        let profile = owner.profile(for: appID)
+        let policy = profile.submission
+        for view in sendRows { view.isHidden = policy == nil }
+        let expanded = policy?.enabled == true
+        for view in optionalSendRows { view.isHidden = !expanded }
+        for view in linkRows {
+            view.isHidden = !profile.supportsBookmark
+            let y: CGFloat = policy == nil ? 74 : (expanded ? 55 : 131)
+            view.frame.origin.y = y - view.frame.height / 2
+        }
+        timingHint.frame.origin.y = expanded ? 12 : 88
+        let bottom: CGFloat = expanded ? Grid.second.minY : policy != nil ? 76 : profile.supportsBookmark ? 48 : 88
+        finishCard?.frame = Grid.finishCard(bottom: bottom)
+        manualTitle.isHidden = policy != nil
+        manualHint.isHidden = policy != nil
+        manualTitle.stringValue = profile.route == .disabled ? tr("未启用听写", "Dictation off") : tr("手动发送", "Manual send")
+        manualHint.stringValue = policy == nil ? profile.manualHint : ""
+        submit.isEnabled = policy != nil
+        submit.state = policy?.enabled == true ? .on : .off
+        busy.isEnabled = policy?.enabled == true && !owner.trial
+        busy.selectItem(at: policy?.mode.rawValue ?? BusyMode.manual.rawValue)
+        timing.isEnabled = busy.isEnabled
+        timing.selectItem(at: Delivery.allCases.firstIndex(of: policy?.delivery ?? .confirm) ?? 0)
         timingHint.stringValue = owner.trial ? tr("试用中 · 不会自动发送或排队。", "Testing · Automatic submission is off.")
-            : !timing.isEnabled ? tr("请先启用 Codex 原生听写和常用页的自动发送。", "Enable native Codex and auto-send in General.")
-            : owner.delivery == .confirm ? tr("在 20 秒内用同一方式确认，超时保留文字。", "Repeat the same trigger within 20s or keep the draft.")
-            : owner.delivery == .immediate ? tr("核对通过后直接提交。已有草稿只停止。", "Submit after checks. Existing drafts stay manual.")
+            : !timing.isEnabled ? tr("自动发送已关闭，停止后文字保留在输入框。", "Auto-send is off. The text stays in the editor.")
+            : policy?.delivery == .confirm ? tr("在 20 秒内用同一方式确认，超时保留文字。", "Repeat the same trigger within 20s or keep the draft.")
+            : policy?.delivery == .immediate ? tr("核对通过后直接提交。已有草稿只停止。", "Submit after checks. Existing drafts stay manual.")
             : tr("转写稳定后开始倒计时。再按一次取消，保留文字。", "Countdown starts after checks. Press again to cancel.")
         timingHint.toolTip = timingHint.stringValue
-        exportButton.isEnabled = owner.defaults.dictionary(forKey: "appRules")?.isEmpty == false
-        exportButton.toolTip = tr("仅导出高级页单独设置的规则，不含默认项。", "Only explicit rules in Advanced are exported.")
     }
 
     @objc private func editBookmark() {
+        guard owner.profile(for: appID).supportsBookmark else { return }
         let alert = NSAlert()
         alert.messageText = tr("Codex 常用对话", "Saved Codex chat")
         alert.informativeText = tr("填入本机对话链接或 UUID。仅在本机保存 ID，菜单只负责打开对话。锁定窗口或固定其他应用时暂停。", "Enter a local chat link or UUID. Only the ID is stored locally. The menu opens the chat without dictating. Unavailable with a window lock or a different fixed target.")
@@ -441,8 +563,9 @@ final class Preferences: NSPanel, NSWindowDelegate {
         refresh()
     }
     @objc func changeTiming() {
-        guard timing.isEnabled, Delivery.allCases.indices.contains(timing.indexOfSelectedItem) else { return }
-        owner.defaults.set(Delivery.allCases[timing.indexOfSelectedItem].rawValue, forKey: "delivery")
+        guard timing.isEnabled, !owner.trial, let policy = owner.profile(for: appID).submission,
+              policy.enabled, Delivery.allCases.indices.contains(timing.indexOfSelectedItem) else { return }
+        policy.setTiming(Delivery.allCases[timing.indexOfSelectedItem])
         owner.reset()
         refresh()
     }
@@ -452,10 +575,17 @@ final class Preferences: NSPanel, NSWindowDelegate {
         refresh()
     }
 
-    private func fileError() {
+    private func fileError(_ error: Error) {
         let alert = NSAlert()
         alert.messageText = tr("无法处理应用规则", "Cannot process app rules")
-        alert.informativeText = tr("请检查文件权限、格式和应用标识。仅支持 MicRelay/1，最多 100 条、64 KB。", "Check file access, format and bundle IDs. Use MicRelay/1 with up to 100 rules and 64 KB.")
+        switch error {
+        case RuleFile.Invalid.tooMany:
+            alert.informativeText = tr("应用规则最多 100 条。请先移除不用的规则。", "Limit of 100 app rules. Remove unused rules first.")
+        case RuleFile.Invalid.stale:
+            alert.informativeText = tr("本机规则已变化，请重新导入。", "Local rules changed. Review the import again.")
+        default:
+            alert.informativeText = tr("请检查文件权限、格式和应用标识。仅支持 MicRelay/1，最多 100 条、64 KB。", "Check file access, format and bundle IDs. Use MicRelay/1 with up to 100 rules and 64 KB.")
+        }
         alert.runModal()
     }
 
@@ -469,27 +599,36 @@ final class Preferences: NSPanel, NSWindowDelegate {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
             let profile = try RuleFile(data: file.read(upToCount: RuleFile.limit + 1) ?? Data())
+            let merge = try profile.plan(in: owner.defaults)
             let alert = NSAlert()
-            alert.messageText = tr("合并应用规则？", "Merge app rules?")
+            let added = merge.added.count, changed = merge.replaced.count
+            if added + changed == 0 {
+                alert.messageText = tr("应用规则已是最新", "App rules are up to date")
+                alert.runModal()
+                return
+            }
+            alert.messageText = tr("新增 \(added) 条，更新 \(changed) 条？", "Add \(added) rules and update \(changed)?")
             alert.informativeText = tr("同名规则会更新。不会导入触发键、固定目标或发送权限。", "Matching rules will be updated. Triggers, targets and send permissions stay local.")
             let preview = NSScrollView(frame: NSRect(x: 0, y: 0, width: 350, height: 115))
             let list = NSTextView(frame: preview.bounds)
             list.isEditable = false
             list.isVerticallyResizable = true
-            list.string = profile.rules.keys.sorted().map { id in
-                id + "  →  " + AppRule(rawValue: profile.rules[id]!)!.title
-            }.joined(separator: "\n")
+            list.string = (merge.added + merge.replaced).map { id in
+                let previous = merge.before[id].flatMap(AppRule.init)?.title ?? tr("新增", "New")
+                let next = merge.after[id].flatMap(AppRule.init)?.title ?? ""
+                return id + "\n" + previous + "  →  " + next
+            }.joined(separator: "\n\n")
             preview.hasVerticalScroller = true
             preview.documentView = list
             alert.accessoryView = preview
             alert.addButton(withTitle: tr("取消", "Cancel"))
             alert.addButton(withTitle: tr("合并", "Merge"))
             guard alert.runModal() == .alertSecondButtonReturn else { return }
-            profile.apply(to: owner.defaults)
+            try merge.apply(to: owner.defaults)
             for id in profile.rules.keys.sorted() { insertApp(id, id: id) }
             owner.configure()
             refresh()
-        } catch { fileError() }
+        } catch { fileError(error) }
     }
     @objc private func exportRules() {
         let panel = NSSavePanel()
@@ -500,7 +639,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         do {
             let rules = owner.defaults.dictionary(forKey: "appRules") as? [String: String] ?? [:]
             try RuleFile(rules).data().write(to: url, options: .atomic)
-        } catch { fileError() }
+        } catch { fileError(error) }
     }
     @objc func changeDJI() { owner.toggle(); refresh() }
     @objc func changeFloating() { owner.togglePanel(); refresh() }
@@ -510,7 +649,44 @@ final class Preferences: NSPanel, NSWindowDelegate {
         if owner.testing { finish() }
     }
 
+    // Only describe the configured rule, never claim the target is focused
+    // or that a physical receiver is available while this panel is open.
+    private func refreshSummary() {
+        guard sidebar.selection == .general else { return }
+        let id = owner.fixedID ?? originalAppID
+        let target = id.flatMap { item(for: $0)?.title } ?? owner.fixedName ?? tr("前台应用", "Active app")
+        let profile = owner.profile(for: id)
+        let key = id == nil ? Shortcut(owner.defaults) : owner.triggerShortcut(front: id)
+        let trigger = owner.fnEnabled ? tr("双击 Fn", "Double Fn") : key?.title ??
+            (owner.enabled ? tr("短按 DJI", "Tap DJI") : owner.panelShown ? tr("点按悬浮窗", "Floating button") : nil)
+        let result: String
+        if !owner.active { result = tr("语音控制已暂停", "Voice control paused") }
+        else if owner.testing { result = tr("按键测试中 · 只计数", "Testing · Count only") }
+        else if owner.needsLock && owner.windowLock?.valid != true { result = tr("需重新锁定窗口", "Re-lock window") }
+        else if id == nil { result = tr("按应用规则处理", "Per-app rules") }
+        else if profile.route == .disabled { result = tr("未启用听写", "Off") }
+        else if owner.trial || profile.submission?.enabled != true { result = tr("手动发送", "Manual send") }
+        else if let policy = profile.submission {
+            let busy = policy.mode == .steer ? tr("插队", "Steer") : policy.mode == .queue ? tr("排队", "Queue") : tr("手动", "Manual")
+            let timing: String
+            switch policy.delivery {
+            case .immediate: timing = tr("自动发送", "Auto-send")
+            case .confirm: timing = tr("再按确认", "Confirm")
+            case .five: timing = tr("5 秒后", "5 sec")
+            case .ten: timing = tr("10 秒后", "10 sec")
+            }
+            result = timing + tr(" · 忙时", " · Busy ") + busy
+        } else { result = tr("手动发送", "Manual send") }
+        overview.trigger.stringValue = trigger ?? tr("未设触发", "No trigger")
+        overview.targetButton.title = target
+        overview.targetButton.toolTip = tr("切换控制目标", "Change control target") + " · " + target
+        overview.finishButton.title = result
+        overview.finishButton.toolTip = result
+        overview.finishButton.setAccessibilityLabel(result)
+    }
+
     func refresh() {
+        refreshSummary()
         dji.state = owner.enabled ? .on : .off
         floating.state = owner.panelShown ? .on : .off
         test.title = owner.testing ? tr("结束测试", "End test") : tr("测试 DJI 按键", "Test DJI button")
@@ -544,22 +720,19 @@ final class Preferences: NSPanel, NSWindowDelegate {
         rule.toolTip = appID == NativeApp.codex.rawValue
             ? tr("仅 Codex 默认原生方式可自动发送。按钮启动模式仍使用 Esc 停止，手动发送。", "Only default native Codex supports auto-send. Button mode uses Esc to stop and keeps the draft.")
             : tr("手动发送。按钮模式需在输入框旁识别到唯一的开始或停止听写按钮。", "Send manually. Button mode requires a unique Start or Stop dictation control beside the editor.")
-        submit.state = owner.auto ? .on : .off
-        submit.isEnabled = owner.codexCanSubmit
+        refreshProfile()
         refreshActions()
-        busy.isEnabled = submit.isEnabled && owner.auto
-        busy.selectItem(at: owner.busyMode.rawValue)
-        submit.toolTip = submit.isEnabled ? nil : tr("请先恢复 Codex 自动听写", "Restore automatic mode for Codex first")
         record.isEnabled = owner.active && !owner.testing
         let appKey = appID.flatMap(owner.appShortcut)
         appRecord.isEnabled = record.isEnabled && appID != nil && (owner.route(for: appID) != .disabled || appKey != nil)
         if !recordingKey || recordingApp == nil {
-            appRecord.title = appKey?.title ?? (owner.route(for: appID) == .disabled ? tr("请先启用应用", "Enable app first") : tr("跟随全局", "Use global"))
+            let inherited = Shortcut(owner.defaults).map { tr("全局 · ", "Global · ") + $0.title } ?? tr("跟随全局", "Use global")
+            appRecord.title = appKey?.title ?? (owner.route(for: appID) == .disabled ? tr("请先启用应用", "Enable app first") : inherited)
         }
         fn.isEnabled = owner.active
         fn.state = owner.fnEnabled ? .on : .off
-        device.stringValue = tr("系统默认输入 · ", "Default input · ") + InputDevice.name
-        device.toolTip = device.stringValue
+        refreshInputDevice()
+        cues.state = owner.soundEnabled ? .on : .off
         if !recordingKey {
             let saved = Shortcut(owner.defaults)
             record.title = saved?.title ?? tr("设置快捷键…", "Set shortcut…")
@@ -657,7 +830,14 @@ final class Preferences: NSPanel, NSWindowDelegate {
     @objc func changeApplication() { recordingKey = false; refresh() }
     @objc func changeRule() {
         guard let appID, rules.indices.contains(rule.indexOfSelectedItem) else { return }
-        owner.setRule(rules[rule.indexOfSelectedItem], for: appID)
+        let selected = rules[rule.indexOfSelectedItem]
+        let stored = owner.defaults.dictionary(forKey: "appRules") ?? [:]
+        if selected != .inherit && stored[appID] == nil && stored.count >= RuleFile.maxRules {
+            refresh()
+            fileError(RuleFile.Invalid.tooMany)
+            return
+        }
+        owner.setRule(selected, for: appID)
         refresh()
     }
     @objc func changeReceiver() {
@@ -667,17 +847,32 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
     @objc func changeBusy() {
         guard busy.isEnabled, let mode = BusyMode(rawValue: busy.indexOfSelectedItem) else { return }
-        owner.setBusyMode(mode)
+        owner.setBusyMode(mode, for: appID)
         refresh()
     }
-    @objc func changeSubmit() { if submit.isEnabled { owner.submit() }; refresh() }
+    @objc func changeSubmit() { if submit.isEnabled { owner.toggleSubmission(for: appID) }; refresh() }
     @objc func changeFn() {
         let recordInstead = owner.fnSettings()
         refresh()
         if recordInstead { beginRecording() }
     }
-    private func refreshOpacityLabel() {
-        opacityLabel.stringValue = tr("浮窗不透明度", "Panel opacity") + "  \(opacity.integerValue)%"
+    private func refreshLensPreview() {
+        let appearance = lensPreview.effectiveAppearance
+        lensPreview.image = NSImage(size: NSSize(width: 44, height: 44), flipped: false) { _ in
+            appearance.performAsCurrentDrawingAppearance {
+                MicMark.drawControl(ready: true)
+            }
+            return true
+        }
+    }
+    @objc private func refreshOpacityLabel() {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        opacityLabel.stringValue = reduced ? tr("系统已降低透明度", "Reduce Transparency") : tr("浮窗与图标不透明度", "Panel & icon opacity")
+        opacity.setAccessibilityLabel(opacityLabel.stringValue)
+        opacityValue.stringValue = reduced ? "100%" : "\(opacity.integerValue)%"
+        opacity.isEnabled = !reduced
+        refreshLensPreview()
+        lensPreview.alphaValue = reduced ? 1 : CGFloat(opacity.integerValue) / 100
     }
     @objc func changeOpacity() {
         owner.defaults.set(opacity.integerValue, forKey: "panelOpacity")
@@ -689,13 +884,34 @@ final class Preferences: NSPanel, NSWindowDelegate {
         owner.updatePanelMode()
     }
     @objc func changeLogin() { owner.login(); refresh() }
+    func refreshInputDevice() {
+        device.stringValue = tr("系统默认输入 · ", "Default input · ") + InputDevice.name
+        device.toolTip = device.stringValue
+    }
+    @objc func changeCues() {
+        owner.defaults.set(cues.state == .on, forKey: "receiverSounds")
+    }
+    @objc private func showHistory() {
+        let alert = NSAlert()
+        alert.messageText = tr("最近操作", "Recent activity")
+        alert.informativeText = tr("仅保留本次运行最近 15 个事件，不保存文字、按键内容或设备名称。", "Only the last 15 events in memory. No text, key values or device names.")
+        let rows = owner.history.entries.reversed().map { $0.label }
+        let list = NSTextField(wrappingLabelWithString: rows.isEmpty ? tr("暂无记录", "No events yet") : rows.joined(separator: "\n"))
+        list.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        list.frame = NSRect(x: 0, y: 0, width: 380, height: max(24, CGFloat(rows.count * 21)))
+        alert.accessoryView = list
+        alert.addButton(withTitle: tr("关闭", "Close"))
+        if !rows.isEmpty { alert.addButton(withTitle: tr("清空", "Clear")) }
+        if alert.runModal() == .alertSecondButtonReturn { owner.history.clear() }
+    }
     @objc func finish() { close() }
     override func cancelOperation(_ sender: Any?) { close() }
     func windowDidBecomeKey(_ notification: Notification) {
-        owner.syncKeyboard()
+        owner.settingsFocused()
         refresh()
     }
     func windowWillClose(_ notification: Notification) {
-        if NSApp.modalWindow === self { NSApp.stopModal() }
+        recordingKey = false
+        owner.settingsClosed(self)
     }
 }

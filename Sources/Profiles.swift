@@ -3,12 +3,13 @@ import Foundation
 /// Only explicit adapter selections are portable. Device grants, activation and
 /// send policy always stay local. Decode and validate the entire file first.
 struct RuleFile {
-    enum Invalid: Error { case format, rule }
+    enum Invalid: Error { case format, rule, tooMany, stale }
     static let limit = 65536
+    static let maxRules = 100
     let rules: [String: String]
 
     init(_ rules: [String: String]) throws {
-        guard !rules.isEmpty, rules.count <= 100 else { throw Invalid.format }
+        guard !rules.isEmpty, rules.count <= Self.maxRules else { throw Invalid.format }
         for (id, raw) in rules {
             guard id.utf8.count <= 200, Route.configurable(id),
                   id.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil,
@@ -29,9 +30,100 @@ struct RuleFile {
         try JSONSerialization.data(withJSONObject: ["format": "MicRelay/1", "rules": rules],
                                    options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     }
-    func apply(to defaults: UserDefaults) {
-        var updated = defaults.dictionary(forKey: "appRules") ?? [:]
-        for (id, rule) in rules { updated[id] = rule }
-        defaults.set(updated, forKey: "appRules")
+    struct Merge {
+        let before: [String: String]
+        let after: [String: String]
+        let added: [String]
+        let replaced: [String]
+
+        func apply(to defaults: UserDefaults) throws {
+            guard try RuleFile.current(defaults) == before else { throw Invalid.stale }
+            if before != after { defaults.set(after, forKey: "appRules") }
+        }
+    }
+
+    private static func current(_ defaults: UserDefaults) throws -> [String: String] {
+        guard let stored = defaults.object(forKey: "appRules") else { return [:] }
+        guard let current = stored as? [String: String] else { throw Invalid.rule }
+        return current
+    }
+
+    func plan(in defaults: UserDefaults) throws -> Merge {
+        let before = try Self.current(defaults)
+        let after = before.merging(rules) { _, new in new }
+        guard after.count <= Self.maxRules else { throw Invalid.tooMany }
+        // Every successful import must still be exportable.
+        _ = try RuleFile(after)
+        let changed = rules.keys.filter { rules[$0] != before[$0] }.sorted()
+        return Merge(before: before, after: after, added: changed.filter { before[$0] == nil },
+                     replaced: changed.filter { before[$0] != nil })
+    }
+}
+
+/// Resolve both settings and execution from the same local adapter, never from
+/// the displayed app name or a capability claimed by an imported rule.
+struct AppProfile {
+    let rule: AppRule
+    let route: Route
+    let submission: LocalSubmission?
+    let supportsBookmark: Bool
+
+    init(id: String?, rule: AppRule, systemOnly: Bool, scoped: Bool, defaults: UserDefaults) {
+        self.rule = rule
+        if let id, Route.configurable(id),
+           AppRule.choices(for: id, systemOnly: false, saved: .inherit).contains(rule) {
+            route = Route.select(id, systemOnly: systemOnly, rule: rule, scoped: scoped)
+        } else {
+            route = .disabled
+        }
+        supportsBookmark = id == NativeApp.codex.rawValue && route == .codex
+        if let adapter = route.native, adapter.rawValue == id, adapter.canSubmit, rule == .inherit {
+            submission = LocalSubmission.forAdapter(adapter, defaults: defaults)
+        } else {
+            submission = nil
+        }
+    }
+
+    var manualHint: String {
+        switch route {
+        case .disabled:
+            return tr("此应用已停用。选择听写方式后，可单独设置触发键。", "This app is off. Choose a dictation mode to enable its shortcut.")
+        case .system:
+            return tr("在输入框中触发系统听写。用系统听写控件结束，检查文字后手动发送。", "Start macOS Dictation in a text field. Finish with the system controls, review the text and send manually.")
+        case .codex:
+            return tr("按钮模式用 Esc 停止，手动发送。选择默认原生听写可设置自动发送。", "Button mode stops with Esc. Send manually, or select default native dictation for auto-send.")
+        case .controls(let app):
+            return app.allowsControlM && rule != .nativeButton
+                ? tr("使用原生听写（实验）。再次触发尝试停止，文字保留，手动发送。", "Native dictation (experimental). Trigger again to request stop. Review the text and send manually.")
+                : tr("识别输入框旁的听写按钮。再次触发尝试停止，找不到唯一按钮时请手动操作。手动发送。", "Uses dictation buttons near the editor. Trigger again to stop. If the button is ambiguous, stop manually. Review and send yourself.")
+        }
+    }
+}
+
+/// A local, adapter-owned policy. Keep one source of truth for upgrades and
+/// rollbacks. The old, unprefixed keys belong exclusively to native Codex.
+struct LocalSubmission {
+    private let defaults: UserDefaults
+    static func codex(_ defaults: UserDefaults) -> Self { Self(defaults: defaults) }
+    static func forAdapter(_ adapter: NativeApp, defaults: UserDefaults) -> Self? {
+        adapter == .codex ? .codex(defaults) : nil
+    }
+    var enabled: Bool { defaults.bool(forKey: "submit") }
+    var mode: BusyMode { BusyMode(rawValue: defaults.integer(forKey: "busyMode")) ?? .manual }
+    var delivery: Delivery {
+        if let value = defaults.string(forKey: "delivery") { return Delivery(rawValue: value) ?? .confirm }
+        return enabled ? .immediate : .confirm
+    }
+    func setEnabled(_ value: Bool) {
+        defaults.set(delivery.rawValue, forKey: "delivery")
+        defaults.set(value, forKey: "submit")
+    }
+    func setTiming(_ value: Delivery) {
+        guard enabled else { return }
+        defaults.set(value.rawValue, forKey: "delivery")
+    }
+    func setBusy(_ value: BusyMode) {
+        guard enabled else { return }
+        defaults.set(value.rawValue, forKey: "busyMode")
     }
 }

@@ -568,8 +568,23 @@ enum CodexBinding {
 
     // Only the verified desktop Enter/Queue combination uses Command-Return.
     // Don't infer defaults from missing fields or from extension documentation.
+    static let verifiedSteerVersions: Set<String> = ["26.1218.51550"]
+
+    enum SteerCheck {
+        case verified, version, settings, binding, identity
+        var message: String {
+            switch self {
+            case .verified: return ""
+            case .version: return tr("版本未验证，未插队", "Unverified version")
+            case .settings: return tr("检查回车与排队设置", "Check Enter & Queue")
+            case .binding: return tr("插队键未核实，未发送", "Check steer binding")
+            case .identity: return tr("目标未核实，未发送", "Check target app")
+            }
+        }
+    }
+
     static func supportsAlternate(version: String?, settings: String) -> Bool {
-        guard version == "26.1218.51550", !settings.contains(String(repeating: "\"", count: 3)),
+        guard let version, verifiedSteerVersions.contains(version), !settings.contains(String(repeating: "\"", count: 3)),
               !settings.contains(String(repeating: "'", count: 3)) else { return false }
         var desktop = false, seen = false
         var required = ["composerEnterBehavior": #""enter""#, "followUpQueueMode": #""queue""#]
@@ -600,11 +615,16 @@ enum CodexBinding {
         return true
     }
 
-    static func alternateAvailable(version: String?) -> Bool {
-        guard checkFile(hasAlternateReturn),
-              let settings = try? String(contentsOf: home.appendingPathComponent("config.toml"), encoding: .utf8)
-        else { return false }
-        return supportsAlternate(version: version, settings: settings)
+    // Check identity and version before inspecting either local config file.
+    // An unavailable result never authorizes an alternative key or a retry.
+    static func steerCheck(version: String?, binding: () -> Bool = { checkFile(hasAlternateReturn) },
+                           settings: () -> String? = {
+                               try? String(contentsOf: home.appendingPathComponent("config.toml"), encoding: .utf8)
+                           }) -> SteerCheck {
+        guard let version, verifiedSteerVersions.contains(version) else { return .version }
+        guard binding() else { return .binding }
+        guard let value = settings(), supportsAlternate(version: version, settings: value) else { return .settings }
+        return .verified
     }
 
     private static func checkFile(_ check: (Data) -> Bool) -> Bool {

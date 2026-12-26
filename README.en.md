@@ -7,6 +7,18 @@
 
 **0.9.4 Beta · Build 29** is a prerelease. [1.3.1 remains available](https://github.com/roanpy/MicRelay/releases/tag/v1.3.1). This build is not notarized by Apple. Quit and back up the previous copy first. Settings carry over and permissions may need renewal.
 
+## 0.9.5 Beta · Build 33 (source preview)
+
+The download above and the instructions below this section refer to Build 29. This candidate uses the same local preferences. Back up and quit the previous copy before switching. macOS may require permission again.
+
+- All three settings pages share aligned controls. Find Recent activity beside Devices and access. On either screen edge, Stop stays on the side closest to the original microphone.
+- **General** summarizes the configured trigger, target and send policy. Click the target or policy to adjust it. The opacity slider now affects the floating microphone and edge droplet (40–100%, default 88%). Text backgrounds retain at least 70% opacity. Recording controls remain clear. Click the droplet to expand without starting dictation. Right-click for the menu.
+- **App rules** shows only the selected app’s capabilities. Choose default native Codex to manage auto-send, timing, busy mode and the saved chat. Antigravity and generic apps keep manual send. App shortcuts only change the trigger. Import and export rules here. Preview additions and updates before merging. Rules cannot grant send permission.
+- **Controls** holds target and window selection, stop-only testing, receiver and permissions. The alternate steering shortcut requires a verified Codex version and matching settings.
+- **Settings** can stay open. Dictation triggers pause while Settings has focus. Return to the target app to use them. Fn and DJI can stop each other's dictation in the same editor. Switching triggers always leaves submission to you.
+- **Controls** also shows up to 15 recent events in memory, with a Clear action and optional DJI sounds (off by default). A possible default input mismatch on DJI activation shows a reminder. MicRelay leaves your microphone selection unchanged.
+- macOS 26+ uses native glass with a compatibility layout on older systems. The floating artwork uses vector highlights. No desktop capture. Intel remains a compatibility target. [Windows feasibility and optional HID probe](docs/COMPATIBILITY.md#build-30).
+
 ## Choose the app and action
 
 | Goal | Setting |

@@ -12,7 +12,7 @@ class MenuButton: NSButton {
     }
 }
 
-final class PanelButton: MenuButton {
+class DraggableMenuButton: MenuButton {
     var draggable = false
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
@@ -27,6 +27,7 @@ final class PanelButton: MenuButton {
             let dx = point.x - start.x, dy = point.y - start.y
             if hypot(dx, dy) > 4 { moved = true }
             if next.type == .leftMouseUp {
+                if moved { (window as? FloatingPanel)?.completeDrag() }
                 if !moved && bounds.contains(convert(next.locationInWindow, from: nil)) {
                     sendAction(action, to: target)
                 }
@@ -39,13 +40,41 @@ final class PanelButton: MenuButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+final class PanelButton: DraggableMenuButton {
+    // A quiet crescent on filled action buttons. Leave the transmitter artwork,
+    // small receipts, focus ring and native symbol untouched.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard bounds.width >= 38, (layer?.backgroundColor?.alpha ?? 0) > 0.8,
+              !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let rim = NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
+        rim.lineWidth = 0.75
+        NSColor.white.withAlphaComponent(0.24).setStroke()
+        rim.stroke()
+        let arc = NSBezierPath()
+        arc.appendArc(withCenter: NSPoint(x: bounds.midX, y: bounds.midY),
+                      radius: bounds.width / 2 - 3.5, startAngle: 223, endAngle: 264)
+        arc.lineWidth = 1.5
+        arc.lineCapStyle = .round
+        NSColor.white.withAlphaComponent(0.40).setStroke()
+        arc.stroke()
+    }
+}
+
 private final class Grip: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         super.hitTest(point) == nil ? nil : self
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
+        window?.performDrag(with: event)
+        (window as? FloatingPanel)?.completeDrag()
+    }
 }
 
 // CALayer stores resolved colors, so refresh them even when the panel is idle.
@@ -57,22 +86,90 @@ private final class PanelSurface: NSView {
     }
 }
 
+// Static vector optics overlay for the expanded glass capsule: outer dark meniscus
+// hairline, inner bright refraction rim, top specular sheen and subtle semantic caustic.
+private final class PanelOpticsOverlay: NSView {
+    private let cornerRadius = FloatingPanel.expandedRadius
+    var causticColor: NSColor = .clear { didSet { needsDisplay = true } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+        let outerRect = bounds.insetBy(dx: 0.3, dy: 0.3)
+        let outerPath = NSBezierPath(roundedRect: outerRect, xRadius: cornerRadius, yRadius: cornerRadius)
+
+        // Inner bright refraction rim.
+        let innerRect = bounds.insetBy(dx: 1.0, dy: 1.0)
+        let innerPath = NSBezierPath(roundedRect: innerRect, xRadius: max(0, cornerRadius - 0.7), yRadius: max(0, cornerRadius - 0.7))
+        NSColor.white.withAlphaComponent(dark ? (solid ? 0.14 : 0.22) : (solid ? 0.55 : 0.72)).setStroke()
+        innerPath.lineWidth = 0.75
+        innerPath.stroke()
+
+        // Delicate top-edge specular sheen and bottom semantic caustic glow.
+        if !solid {
+            NSGraphicsContext.saveGraphicsState()
+            outerPath.addClip()
+            if !highContrast {
+                let sheen = NSBezierPath()
+                let inset = min(cornerRadius, bounds.width * 0.25)
+                sheen.move(to: NSPoint(x: bounds.minX + inset, y: bounds.maxY - 1.0))
+                sheen.line(to: NSPoint(x: bounds.maxX - inset, y: bounds.maxY - 1.0))
+                sheen.lineWidth = 1.2
+                sheen.lineCapStyle = .round
+                NSColor.white.withAlphaComponent(dark ? 0.16 : 0.52).setStroke()
+                sheen.stroke()
+            }
+            if causticColor.alphaComponent > 0.01 {
+                let glow = NSGradient(starting: causticColor.withAlphaComponent(dark ? 0.22 : 0.18),
+                                      ending: causticColor.withAlphaComponent(0))
+                glow?.draw(in: NSRect(x: 0, y: 0, width: bounds.width, height: 14), angle: 90)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        // Outer dark meniscus hairline keeps light glass crisp on white windows.
+        let outerAlpha: CGFloat = highContrast ? (dark ? 0.52 : 0.36) : (dark ? 0.42 : 0.14)
+        NSColor.black.withAlphaComponent(outerAlpha).setStroke()
+        outerPath.lineWidth = 0.55
+        outerPath.stroke()
+    }
+}
+
 final class FloatingPanel: NSPanel, NSWindowDelegate {
+    static let expandedRadius: CGFloat = 31
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     private let prefs: UserDefaults
+    private var material: NSView?
+    private let optics = PanelOpticsOverlay()
+    private var showsReceipt = false
     private let mainButton = PanelButton()
     private let gear = MenuButton()
-    private let handle = MenuButton()
+    private let handle = EdgeDrop()
     private(set) var tucked = false
     private var hovering = false
     private var hoverDelay: Timer?
-    private lazy var aquaFace = face(ready: false)
-    private lazy var mintFace = face(ready: true)
+    private lazy var aquaLightFace = face(ready: false, dark: false)
+    private lazy var aquaDarkFace = face(ready: false, dark: true)
+    private lazy var mintLightFace = face(ready: true, dark: false)
+    private lazy var mintDarkFace = face(ready: true, dark: true)
 
-    private func face(ready: Bool) -> NSImage {
-        NSImage(size: NSSize(width: 44, height: 44), flipped: false) { _ in
-            MicMark.drawControl(ready: ready)
+    private func face(ready: Bool, dark: Bool) -> NSImage {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return NSImage(size: NSSize(width: 44, height: 44), flipped: false) { _ in
+            if let appearance {
+                appearance.performAsCurrentDrawingAppearance {
+                    MicMark.drawControl(ready: ready)
+                }
+            } else {
+                MicMark.drawControl(ready: ready)
+            }
             return true
         }
     }
@@ -113,10 +210,39 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let body = PanelSurface(frame: NSRect(origin: .zero, size: frame.size))
         body.wantsLayer = true
-        body.layer?.cornerRadius = 23
+        body.layer?.cornerRadius = Self.expandedRadius
         body.layer?.cornerCurve = .continuous
         body.layer?.borderWidth = 1
         contentView = body
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: body.bounds)
+            glass.style = .clear
+            glass.cornerRadius = Self.expandedRadius
+            glass.autoresizingMask = [.width, .height]
+            glass.contentView = NSView(frame: glass.bounds)
+            glass.contentView?.menu = owner.menu
+            glass.menu = owner.menu
+            body.addSubview(glass)
+            material = glass
+        }
+        #endif
+        if material == nil {
+            let blur = NSVisualEffectView(frame: body.bounds)
+            blur.blendingMode = .behindWindow
+            blur.material = .hudWindow
+            blur.state = .active
+            blur.autoresizingMask = [.width, .height]
+            blur.wantsLayer = true
+            blur.layer?.cornerRadius = Self.expandedRadius
+            blur.layer?.masksToBounds = true
+            blur.menu = owner.menu
+            body.addSubview(blur)
+            material = blur
+        }
+        optics.frame = body.bounds
+        optics.autoresizingMask = [.width, .height]
+        body.addSubview(optics)
         func button(_ b: PanelButton, x: CGFloat, size: CGFloat, _ name: String, _ tip: String, _ action: Selector) {
             b.frame = NSRect(x: x, y: (76-size)/2, width: size, height: size)
             b.title = ""
@@ -154,26 +280,26 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         }
         gear.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: gear.toolTip)
         gear.contentTintColor = .white
-        handle.image = NSImage(size: NSSize(width: 4, height: 18), flipped: false) { _ in
-            NSColor(srgbRed: 0.35, green: 0.94, blue: 0.80, alpha: 1).setFill()
-            for y in [1, 7, 13] { NSBezierPath(ovalIn: NSRect(x: 0, y: y, width: 4, height: 4)).fill() }
-            return true
-        }
-        handle.image?.isTemplate = true
+        handle.wantsLayer = true
+        handle.draggable = true
+        handle.target = self
+        handle.action = #selector(revealEdge)
+        handle.setAccessibilityLabel(tr("展开悬浮窗", "Expand floating control"))
+        handle.toolTip = tr("悬停或点按展开 · 右键菜单", "Hover or click to expand · Right-click for menu")
         button(secondary, x: 224, size: 38, "paperplane.fill", tr("结束并尝试提交", "Finish and submit"), #selector(Controller.panelSubmit))
         secondary.layer?.backgroundColor = mint.cgColor
         secondary.contentTintColor = ink
         secondary.isHidden = true
         grip.frame = NSRect(x: 69, y: 0, width: 150, height: 76)
         body.addSubview(grip)
-        dot.frame = NSRect(x: 9, y: 46, width: 7, height: 7)
+        dot.frame = NSRect(x: 8, y: 45.5, width: 7, height: 7)
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3.5
         grip.addSubview(dot)
-        heading.frame = NSRect(x: 21, y: 38, width: 128, height: 22)
+        heading.frame = NSRect(x: 20, y: 38, width: 129, height: 22)
         heading.font = .systemFont(ofSize: 16, weight: .semibold)
         heading.textColor = .white
-        hint.frame = NSRect(x: 7, y: 16, width: 142, height: 18)
+        hint.frame = NSRect(x: 8, y: 16, width: 141, height: 18)
         hint.font = .systemFont(ofSize: 12, weight: .medium)
         hint.textColor = muted
         for field in [heading, hint] {
@@ -190,12 +316,20 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
+    @objc private func revealEdge() {
+        guard tucked, !busy else { return }
+        hoverDelay?.invalidate()
+        resize(compact: false)
+        scheduleIdle()
+    }
+
     override func mouseEntered(with event: NSEvent) {
         hovering = true
+        applyAppearance()
         idle?.invalidate()
         hoverDelay?.invalidate()
         guard compact && !busy else { return }
-        hoverDelay = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: false) { [weak self] _ in
+        hoverDelay = Timer.scheduledTimer(withTimeInterval: 0.26, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.hovering, self.isVisible, self.compact, !self.busy,
                       NSEvent.pressedMouseButtons == 0, self.frame.contains(NSEvent.mouseLocation) else { return }
@@ -206,6 +340,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
 
     override func mouseExited(with event: NSEvent) {
         hovering = false
+        applyAppearance()
         hoverDelay?.invalidate()
         scheduleIdle()
     }
@@ -235,33 +370,51 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
 
     private func resize(compact: Bool, tuck: Bool = false) {
         let wasCompact = self.compact
+        let wasTucked = tucked
         self.compact = compact
         tucked = tuck
         let showGear = !compact && !busy
-        let size = compact ? NSSize(width: tuck ? 14 : 44, height: 44)
+        let size = compact ? (tuck ? EdgeDrop.hitSize : NSSize(width: 44, height: 44))
                            : NSSize(width: showGear ? 254 : (secondary.isHidden ? 230 : 274), height: 76)
         let box = screen?.visibleFrame ?? frame
         // Keep Stop over the previous microphone position. Never put Send there.
-        if wasCompact { pinnedRight = frame.midX >= box.midX }
+        if wasCompact || tuck { pinnedRight = frame.midX >= box.midX }
         var origin = Self.anchor(frame, size: size, screen: box)
         origin.x = pinnedRight ? frame.maxX - size.width : frame.minX
         let clamped = Self.placement(saved: origin, size: size, screens: NSScreen.screens.map(\.visibleFrame))
         setFrame(NSRect(origin: clamped ?? origin, size: size), display: true)
         grip.isHidden = compact
         let layer = contentView?.layer
-        layer?.cornerRadius = tuck ? 7 : (compact ? 22 : 23)
-        layer?.borderWidth = compact && !tuck ? 0 : 1
+        layer?.cornerRadius = tuck ? 0 : (compact ? 22 : Self.expandedRadius)
+        layer?.borderWidth = 0
+        optics.isHidden = compact
         applyAppearance()
         handle.isHidden = !tuck
         handle.frame = NSRect(origin: .zero, size: size)
+        if tuck {
+            handle.atRight = pinnedRight
+            if isVisible { handle.settle() }
+        }
         gear.isHidden = !showGear
         gear.frame = NSRect(x: pinnedRight ? 6 : size.width - 40, y: 21, width: 34, height: 34)
         mainButton.isHidden = tuck
+        let side: CGFloat = showsReceipt ? 34 : 48
+        let inset: CGFloat = showsReceipt ? 30 : 35
+        let center = pinnedRight ? size.width - inset : inset
         mainButton.frame = compact ? NSRect(x: 0, y: 0, width: 44, height: 44)
-                                   : NSRect(x: pinnedRight ? size.width - 52 : 4, y: 14, width: 48, height: 48)
-        secondary.frame.origin.x = pinnedRight ? 12 : size.width - 50
-        grip.frame.origin.x = pinnedRight ? size.width - 214 : 64
+                                   : NSRect(x: center - side/2, y: (size.height - side)/2, width: side, height: side)
+        secondary.frame.origin.x = (pinnedRight ? inset : size.width - inset) - secondary.frame.width / 2
+        let textInset: CGFloat = showGear ? 64 : 68
+        grip.frame.origin.x = pinnedRight ? size.width - textInset - grip.frame.width : 64
         mainButton.layer?.cornerRadius = mainButton.frame.width / 2
+        if wasTucked && !compact && !busy && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let reveal = CABasicAnimation(keyPath: "opacity")
+            reveal.fromValue = 0.3
+            reveal.toValue = 1
+            reveal.duration = 0.16
+            grip.wantsLayer = true
+            grip.layer?.add(reveal, forKey: "reveal")
+        }
         invalidateShadow()
     }
 
@@ -272,10 +425,21 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         return NSPoint(x: x, y: y)
     }
 
-    static func snap(_ frame: NSRect, to screen: NSRect) -> NSPoint {
+    fileprivate func completeDrag() {
+        guard let screen else { return }
+        let target = Self.snap(frame, to: screen.visibleFrame, distance: 28)
+        if target != frame.origin { setFrameOrigin(target) }
+        if tucked && target.x != screen.visibleFrame.minX && target.x + frame.width != screen.visibleFrame.maxX {
+            resize(compact: true)
+        }
+        scheduleSave()
+        scheduleIdle()
+    }
+
+    static func snap(_ frame: NSRect, to screen: NSRect, distance: CGFloat = 12) -> NSPoint {
         func edge(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
-            if value - low <= 12 { return low }
-            if high - value <= 12 { return high }
+            if value - low <= distance { return low }
+            if high - value <= distance { return high }
             return value
         }
         return NSPoint(x: edge(frame.minX, screen.minX, screen.maxX - frame.width),
@@ -317,6 +481,14 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
                     let snapped = Self.snap(self.frame, to: screen.visibleFrame)
                     if NSEvent.pressedMouseButtons != 0 { self.scheduleSave(); return }
                     if snapped != self.frame.origin { self.setFrameOrigin(snapped) }
+                    if self.tucked {
+                        let box = screen.visibleFrame
+                        if abs(self.frame.minX - box.minX) >= 1 && abs(self.frame.maxX - box.maxX) >= 1 {
+                            self.resize(compact: true)
+                        } else {
+                            self.handle.atRight = self.frame.midX > box.midX
+                        }
+                    }
                     if self.compact { self.scheduleIdle() }
                 }
                 self.prefs.set(NSStringFromSize(self.frame.size), forKey: "panelSize")
@@ -328,7 +500,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     private var needsPermission = false
     static func opacity(_ prefs: UserDefaults, reduceTransparency: Bool) -> CGFloat {
         let percent = prefs.object(forKey: "panelOpacity") as? Int ?? 88
-        return reduceTransparency ? 1 : CGFloat(min(100, max(70, percent))) / 100
+        return reduceTransparency ? 1 : CGFloat(min(100, max(40, percent))) / 100
     }
 
     @objc func applyAppearance() {
@@ -336,7 +508,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         let dark = surface.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let background = dark ? ink : NSColor(srgbRed: 0.96, green: 0.98, blue: 1, alpha: 1)
         let foreground: NSColor = dark ? .white : ink
-        let accent = dark ? mint : NSColor(srgbRed: 0.06, green: 0.35, blue: 0.73, alpha: 1)
+        let accent = dark ? mint : NSColor(srgbRed: 0.04, green: 0.45, blue: 0.41, alpha: 1)
         let tint: NSColor
         switch state {
         case .recording: tint = NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1)
@@ -345,28 +517,65 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         default: tint = accent
         }
         let opacity = Self.opacity(prefs, reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
-        layer.backgroundColor = (compact && !tucked ? NSColor.clear : background.withAlphaComponent(opacity)).cgColor
-        layer.borderColor = foreground.withAlphaComponent(0.18).cgColor
-        gear.contentTintColor = foreground
+        // The compact face draws its own disc, independent of the surface.
+        // Fade it as a group so the windscreen and its highlights stay aligned.
+        layer.backgroundColor = (compact ? NSColor.clear : background.withAlphaComponent(max(0.70, opacity))).cgColor
+        let idleOpacity = hovering ? max(0.92, opacity) : opacity
+        mainButton.alphaValue = compact && (state == .ready || state == .off) ? idleOpacity : 1
+        handle.ready = state == .ready
+        handle.alphaValue = idleOpacity
+        material?.isHidden = tucked || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let radius: CGFloat = compact ? 22 : Self.expandedRadius
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView { glass.cornerRadius = radius }
+        #endif
+        if let blur = material as? NSVisualEffectView {
+            blur.material = dark ? .hudWindow : .popover
+            blur.layer?.cornerRadius = radius
+        }
+        material?.alphaValue = compact ? idleOpacity * 0.72 : opacity * 0.50
+        optics.isHidden = compact
+        switch state {
+        case .recording: optics.causticColor = NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1)
+        case .blocked, .waiting, .check, .unconfirmed: optics.causticColor = NSColor(srgbRed: 1, green: 0.76, blue: 0.30, alpha: 1)
+        case .ready: optics.causticColor = accent
+        default: optics.causticColor = .clear
+        }
+        layer.borderWidth = 0
+        gear.contentTintColor = foreground.withAlphaComponent(dark ? 0.86 : 0.78)
         handle.contentTintColor = accent
         heading.textColor = foreground
         hint.textColor = dark ? muted : ink.withAlphaComponent(0.78)
         let indicator = state == .off ? foreground.withAlphaComponent(0.56) : tint
         dot.layer?.backgroundColor = (needsPermission ? NSColor.systemOrange : indicator).cgColor
         let showMic = state == .ready || state == .off
+        if showMic {
+            mainButton.image = state == .ready
+                ? (dark ? mintDarkFace : mintLightFace)
+                : (dark ? aquaDarkFace : aquaLightFace)
+        }
         mainButton.layer?.backgroundColor = showMic ? NSColor.clear.cgColor : tint.cgColor
         mainButton.contentTintColor = showMic ? nil : (!dark && tint == accent ? .white : ink)
+        mainButton.layer?.borderWidth = showsReceipt ? 1.25 : 0
+        mainButton.layer?.borderColor = accent.withAlphaComponent(dark ? 0.56 : 0.46).cgColor
+        if showsReceipt {
+            mainButton.layer?.backgroundColor = accent.withAlphaComponent(dark ? 0.12 : 0.10).cgColor
+            mainButton.contentTintColor = accent
+        }
         secondary.layer?.backgroundColor = accent.cgColor
         secondary.contentTintColor = dark ? ink : .white
     }
 
     func render(_ state: PanelState, status: String, seconds: Int = 0, canSubmit: Bool = false,
                 manualReason: ManualReason? = nil, source: Trigger? = nil, phase: StopPhase? = nil, app: NativeApp? = nil, countdown: ReviewGate? = nil, targetName: String? = nil,
-                delivery: Delivery = .immediate) {
+                delivery: Delivery = .immediate, inputNotice: String? = nil) {
         let changed = self.state != state
         self.state = state
         let sendVisible = state == .recording(true) && canSubmit
-        let layoutChanged = !secondary.isHidden != sendVisible
+        let receipt = state == .requested && phase != nil && countdown == nil
+        let layoutChanged = !secondary.isHidden != sendVisible || showsReceipt != receipt
+        showsReceipt = receipt
+        mainButton.symbolConfiguration = .init(pointSize: receipt ? 15 : 21, weight: .semibold)
         secondary.isHidden = !sendVisible
         if changed || layoutChanged || state == .check {
             switch state {
@@ -410,6 +619,13 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
                 hint.stringValue = source == .fn ? tr("再双击 Fn 仅停止", "Double Fn to stop") :
                     source == .receiver ? tr("再短按 DJI 仅停止", "Tap DJI to stop") : tr("仅停止 · 手动发送", "Stop · Send manually")
             }
+            // Keep the stop/send instruction visible. A brief input hint
+            // replaces only the app name, never a safety message.
+            if let inputNotice, source == .receiver {
+                heading.font = .systemFont(ofSize: 12, weight: .semibold)
+                heading.stringValue = inputNotice
+                heading.toolTip = inputNotice
+            }
         case .unconfirmed:
             action.hint = tr("仅关闭提示，不停止或发送", "Dismiss only, without stopping or sending")
         case .blocked, .requested, .check:
@@ -449,7 +665,9 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         grip.toolTip = status + tr("\n拖动此处移动悬浮窗", "\nDrag here to move")
 
         let showMic = state == .ready || state == .off
-        mainButton.image = showMic ? (state == .ready ? mintFace : aquaFace)
+        let dark = contentView?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        mainButton.image = showMic
+            ? (state == .ready ? (dark ? mintDarkFace : mintLightFace) : (dark ? aquaDarkFace : aquaLightFace))
             : NSImage(systemSymbolName: action.icon, accessibilityDescription: action.hint)
         mainButton.toolTip = action.hint + tr(" · 右键菜单 · 拖到左右边缘隐藏", " · Right-click for menu · Drag to a side to hide")
         mainButton.setAccessibilityLabel(action.hint)

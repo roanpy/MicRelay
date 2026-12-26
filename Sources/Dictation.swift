@@ -33,14 +33,14 @@ enum DictationKey {
         make(code: 36, flags: steering ? .maskCommand : [])
     }
 
-    static func canSteer(_ pid: pid_t) -> Bool {
+    static func steerCheck(_ pid: pid_t) -> CodexBinding.SteerCheck {
         #if FLOW_TEST
-        return fixtureProcess?.processIdentifier == pid && fixtureAllowsAlternate
+        return fixtureProcess?.processIdentifier == pid && fixtureAllowsAlternate ? .verified : .binding
         #else
         guard let app = NSRunningApplication(processIdentifier: pid),
               app.bundleIdentifier == NativeApp.codex.rawValue, let url = app.bundleURL,
-              let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any] else { return false }
-        return CodexBinding.alternateAvailable(version: info["CFBundleShortVersionString"] as? String)
+              let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any] else { return .identity }
+        return CodexBinding.steerCheck(version: info["CFBundleShortVersionString"] as? String)
         #endif
     }
 
@@ -641,8 +641,9 @@ final class Dictation {
                 return fail(tr("发送前状态变化，未发送", "State changed · Not sent"))
             }
             let alternate = confirmed.kind == .queue && intent == .steer
-            if alternate && !DictationKey.canSteer(focus.pid) {
-                return fail(tr("插队快捷键未核实，未发送", "Check steer shortcut"))
+            if alternate {
+                let check = DictationKey.steerCheck(focus.pid)
+                guard check == .verified else { return fail(check.message) }
             }
             if task.review == nil && delivery != .immediate {
                 task.review = ReviewGate(delivery: delivery, count: count, action: intent,
@@ -698,6 +699,17 @@ final class Dictation {
             manualStop = ManualStop(app: app, focus: focus, start: now)
             return .requested(tr("正在确认停止", "Checking stop"))
         }
+    }
+
+    // A different trigger can only stop a confirmed, still-visible session.
+    // This path has no start, target-switch, focus recovery or send fallback.
+    func stopOnlyAfterSwitch(from: Trigger, to: Trigger, pid: pid_t, route: Route) -> TriggerResult {
+        guard from != to, !stopping, let observed, observed.confirmed,
+              observed.focus.pid == pid, observed.app.route == route,
+              observed.focus.current(in: observed.app), activeState() != nil else {
+            return .rejected(tr("请在原窗口手动停止", "Stop in original window"))
+        }
+        return finishPanel(submit: false)
     }
 
     func finishPanel(submit: Bool) -> TriggerResult {

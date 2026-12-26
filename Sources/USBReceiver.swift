@@ -7,6 +7,8 @@ import IOKit.hid
 final class USBReceiver {
     private var profile = ReceiverProfile.mini
 
+    private(set) var retryableFailure = false
+    var connectionChanged: ((Bool) -> Void)?
     private var manager: IOHIDManager?
     var connected: Bool {
         guard let manager, let devices = IOHIDManagerCopyDevices(manager) else { return false }
@@ -31,6 +33,7 @@ final class USBReceiver {
     }
 
     func start(profile: ReceiverProfile) -> Bool {
+        retryableFailure = false
         guard manager == nil, ReceiverProfile.supported.contains(profile) else { return false }
         self.profile = profile
         guard Self.hasPermission else {
@@ -55,12 +58,18 @@ final class USBReceiver {
         IOHIDManagerRegisterDeviceMatchingCallback(manager, { context, result, _, _ in
             guard let context, result == kIOReturnSuccess else { return }
             let monitor = Unmanaged<USBReceiver>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { monitor.update(tr("USB 接收器已连接，正在监听配对键", "USB receiver connected · Ready")) }
+            MainActor.assumeIsolated {
+                guard monitor.manager != nil else { return }
+                monitor.connectionChanged?(true)
+                monitor.update(tr("USB 接收器已连接，正在监听配对键", "USB receiver connected · Ready"))
+            }
         }, context)
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, _ in
             guard let context else { return }
             let monitor = Unmanaged<USBReceiver>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated {
+                guard monitor.manager != nil else { return }
+                monitor.connectionChanged?(false)
                 monitor.filters.removeAll()
                 monitor.update(tr("等待 DJI USB 接收器", "Waiting for DJI USB receiver"))
             }
@@ -68,7 +77,9 @@ final class USBReceiver {
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
         guard result == kIOReturnSuccess else {
+            retryableFailure = Self.hasPermission && result != kIOReturnNotPermitted && result != kIOReturnNotPrivileged
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDManagerClose(manager, 0)
             update(tr("打开接收器失败（\(String(UInt32(bitPattern: result), radix: 16))）", "Receiver unavailable (\(String(UInt32(bitPattern: result), radix: 16)))"))
             return false
         }

@@ -1,0 +1,466 @@
+import Cocoa
+import ServiceManagement
+
+// Compiled only for the isolated app harness, never into a distribution build.
+@MainActor
+func runAppSmokeTests() {
+    let agKeys = DictationKey.antigravityEvents()!
+    precondition(agKeys.map(\.type) == [.keyDown, .keyUp])
+    precondition(agKeys.allSatisfy { $0.flags == .maskControl && $0.getIntegerValueField(.keyboardEventKeycode) == 46 })
+    let submitEvents = DictationKey.sendEvents()!
+    precondition(submitEvents.map(\.type) == [.keyDown, .keyUp])
+    precondition(submitEvents.allSatisfy { $0.flags.isEmpty && $0.getIntegerValueField(.keyboardEventKeycode) == 36 })
+    let steering = DictationKey.sendEvents(steering: true)!
+    precondition(steering.map(\.type) == [.keyDown, .keyUp])
+    precondition(steering.allSatisfy { $0.flags == .maskCommand && $0.getIntegerValueField(.keyboardEventKeycode) == 36 })
+    let esc = DictationKey.events(escape: true)!
+    precondition(esc.map(\.type) == [.keyDown, .keyUp])
+    precondition(esc.allSatisfy { $0.flags.isEmpty && $0.getIntegerValueField(.keyboardEventKeycode) == 53 })
+    let keys = DictationKey.events()!
+    precondition(keys.map(\.type) == [.keyDown, .keyUp])
+    precondition(keys.allSatisfy { $0.flags == [.maskCommand, .maskShift] && $0.getIntegerValueField(.keyboardEventKeycode) == 2 })
+    print("Codex shortcut events verified without dispatch. Default binding:", CodexBinding.usesDefault)
+    let suite = "io.github.roanpy.MicRelay.test." + UUID().uuidString
+    let prefs = UserDefaults(suiteName: suite)!
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let first = Controller(defaults: prefs)
+    first.configure()
+    first.menuNeedsUpdate(first.menu)
+    precondition(!first.enabled && !first.auto && !first.listening && !first.fnEnabled)
+    print("System Fn availability:", FnShortcut.binding)
+    let settings = Preferences(owner: first, app: nil)
+    precondition(Shortcut.keys.count == 37 && Shortcut.keys[46] == "M")
+    precondition(Shortcut(code: 46, flags: [.command]) == nil)
+    for code: UInt16 in [36,76,53,48,51,63,117] {
+        for flags: NSEvent.ModifierFlags in [[], [.command,.option], Shortcut.modifiers] {
+            precondition(Shortcut(code: code, flags: flags) == nil)
+        }
+    }
+    precondition(Shortcut(code: 2, flags: [.command,.shift])!.reserved)
+    precondition(Shortcut(code: 46, flags: [.command,.option])!.title == "⌥⌘M")
+    settings.beginRecording()
+    settings.capture(2, flags: [.command,.shift])
+    precondition(Shortcut(prefs) == nil)
+    settings.capture(53, flags: [])
+    precondition(Shortcut(prefs) == nil)
+    precondition(!first.enabled && first.shortcut.current == nil)
+    precondition(!settings.busy.isEnabled && first.busyMode == .manual)
+    testQuickActions()
+    precondition(settings.submit.isEnabled && settings.submit.state == .off)
+    precondition(settings.fn.state == .off && settings.rule.isEnabled && settings.application.selectedItem?.representedObject as? String == NativeApp.codex.rawValue)
+    for app in NativeApp.presets {
+        let index = settings.application.itemArray.firstIndex { ($0.representedObject as? String) == app.rawValue }!
+        settings.application.selectItem(at: index)
+        settings.changeApplication()
+        precondition(settings.rule.isEnabled && settings.rule.indexOfSelectedItem == 0)
+        if app == .antigravity {
+            precondition(first.route(for: app.rawValue) == .disabled)
+            settings.rule.selectItem(at: settings.rule.numberOfItems - 1)
+            settings.changeRule()
+            precondition(first.route(for: app.rawValue) == .antigravity)
+            precondition(first.route(for: NativeApp.codex.rawValue) == .codex)
+            precondition(first.route(for: "unknown") == .disabled)
+            settings.rule.selectItem(at: 0)
+            settings.changeRule()
+            precondition(first.route(for: app.rawValue) == .disabled)
+        }
+    }
+    let otherID = "org.example.Writer"
+    let otherProfile = NativeApp.buttons(for: otherID)!
+    let initialItems = settings.application.numberOfItems
+    precondition(!settings.selectApp("com.apple.Terminal", name: "Terminal"))
+    precondition(!settings.selectApp("io.github.roanpy.MicRelay", name: "Self"))
+    precondition(settings.selectApp(otherID, name: "Writer"))
+    precondition(settings.selectApp(otherID, name: "Writer renamed"))
+    settings.changeApplication()
+    precondition(settings.application.numberOfItems == initialItems + 1)
+    precondition(first.configuredIDs.isEmpty && first.route(for: otherID) == .disabled)
+    settings.rule.selectItem(at: 1)
+    settings.changeRule()
+    precondition(first.route(for: otherID) == .system)
+    settings.rule.selectItem(at: settings.rule.numberOfItems - 1)
+    settings.changeRule()
+    precondition(first.route(for: otherID) == .controls(otherProfile))
+    let restored = Controller(defaults: UserDefaults(suiteName: suite)!)
+    let restoredSettings = Preferences(owner: restored, app: nil)
+    let restoredItem = restoredSettings.application.itemArray.first { ($0.representedObject as? String) == otherID }!
+    restoredSettings.application.select(restoredItem)
+    restoredSettings.changeApplication()
+    precondition(restoredSettings.rule.titleOfSelectedItem == AppRule.buttons.title)
+    precondition(restored.route(for: otherID) == otherProfile.route && restored.route(for: otherID + ".Helper") == .disabled)
+    precondition(restored.route(for: "com.apple.Terminal") == .disabled)
+    restoredSettings.removeRule()
+    precondition(restored.configuredIDs.isEmpty && restored.route(for: otherID) == .disabled)
+    precondition(restoredSettings.application.numberOfItems == initialItems)
+    precondition(restored.route(for: NativeApp.codex.rawValue) == .codex)
+    precondition(restored.route(for: NativeApp.antigravity.rawValue) == .disabled)
+    prefs.set([otherID: "antigravity", "bad": 1], forKey: "appRules")
+    precondition(first.rule(for: otherID) == .disabled && first.rule(for: "bad") == .disabled)
+    prefs.removeObject(forKey: "appRules")
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        settings.show(.apps)
+        settings.rule.selectItem(at: 1)
+        settings.changeRule()
+        let originalTheme = settings.appearance
+        func renderSettings(actions: Bool) {
+            for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
+                settings.appearance = NSAppearance(named: theme)
+                settings.exportRulesPreview(directory: folder, actionsPage: actions, variant: suffix)
+            }
+            settings.appearance = originalTheme
+        }
+        renderSettings(actions: false)
+        prefs.set(true, forKey: "submit")
+        prefs.set("five", forKey: "delivery")
+        prefs.set(NativeApp.codex.rawValue, forKey: "fixedApp")
+        settings.show(.actions)
+        renderSettings(actions: true)
+        for key in ["submit", "delivery", "fixedApp"] { prefs.removeObject(forKey: key) }
+        settings.removeRule()
+        settings.show(.general)
+    }
+    settings.application.selectItem(at: 0)
+    settings.changeApplication()
+    precondition(first.menu.items.filter { $0.action != nil }.count == (AXIsProcessTrusted() ? 4 : 5))
+    precondition(first.menu.item(withTitle: tr("设置…", "Settings…")) != nil)
+    precondition(first.menu.items.allSatisfy { $0.submenu == nil })
+    precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
+    precondition(first.menu.item(withTag: 101)?.title == (AXIsProcessTrusted() ? first.status : tr("需要辅助功能 · 点下方去授权", "Accessibility required · Allow below")))
+    precondition(first.menu.item(withTitle: tr("启用语音控制", "Enable voice control"))?.state == .on)
+    precondition(first.item.button?.image?.isTemplate == true)
+    precondition(!MicMark.appIcon.isTemplate)
+    precondition(first.statusDot.superview === first.item.button)
+    precondition(first.statusDot.hitTest(.zero) == nil)
+    precondition(first.statusDot.color == (AXIsProcessTrusted() ? .systemGreen : .systemOrange))
+    precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
+    precondition(first.menu.items.filter { $0.badge != nil }.count == 1)
+    precondition(first.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
+    first.testing = true
+    first.menuNeedsUpdate(first.menu)
+    precondition(first.menu.item(withTitle: tr("结束测试", "End test")) == nil)
+    precondition(first.menu.items.filter { $0.action != nil }.count == (USBReceiver.hasPermission ? 4 : 5) + ((!AXIsProcessTrusted() || !USBReceiver.hasPermission) ? 1 : 0))
+    first.testing = false
+    let panel = FloatingPanel(owner: first)
+    precondition(!panel.canBecomeKey && !panel.canBecomeMain)
+    precondition(panel.styleMask.contains(.nonactivatingPanel) && panel.level == .floating)
+    precondition(first.panelShown && first.menu.item(withTitle: tr("显示悬浮按钮", "Show floating button"))?.state == .on)
+    first.togglePanel()
+    precondition(!first.panelShown && !first.enabled && !first.auto)
+    precondition(panel.compact && panel.frame.width == 44)
+    precondition(panel.contentView?.menu === first.menu)
+    precondition(first.menu.items.last?.action == #selector(Controller.quit))
+    precondition(settings.diagnose.action == #selector(Controller.openAccessibility))
+    precondition(settings.inputAccess.action == #selector(Controller.openInput))
+    if let box = NSScreen.main?.visibleFrame {
+        for x in [box.minX, box.maxX - 44] {
+            panel.setFrameOrigin(NSPoint(x: x, y: box.midY))
+            panel.collapseIfIdle(pointerInside: false)
+            precondition(panel.tucked && panel.frame.size == EdgeDrop.hitSize && box.contains(panel.frame))
+            let drop = panel.contentView!.subviews.compactMap { $0 as? EdgeDrop }.first!
+            precondition(drop.bounds.size == EdgeDrop.hitSize && EdgeDrop.visibleSize == NSSize(width: 20, height: 48))
+            precondition(drop.atRight == (x != box.minX) && !drop.isHidden && drop.menu === first.menu)
+            precondition(drop.draggable && !panel.canBecomeKey)
+            precondition(drop.sendAction(drop.action, to: drop.target))
+            precondition(!panel.tucked && !panel.compact && !first.voice.observing)
+            panel.collapseIfIdle(pointerInside: false)
+            precondition(panel.tucked)
+            panel.render(.recording(false), status: "")
+            precondition(!panel.tucked && !panel.compact && drop.isHidden)
+            panel.render(.off, status: "")
+            panel.setFrameOrigin(NSPoint(x: box.midX, y: box.midY))
+            panel.collapseIfIdle(pointerInside: false)
+            precondition(panel.compact && !panel.tucked)
+        }
+    }
+    precondition(panel.contentView!.subviews.compactMap { $0 as? PanelButton }.filter { !$0.isHidden }.count == 1)
+    panel.render(.requested, status: "Test")
+    precondition(!panel.compact && panel.frame.width == 230)
+    precondition(settings.sidebar.selection == .general && settings.rule.isHiddenOrHasHiddenAncestor)
+    settings.show(.apps)
+    precondition(!settings.rule.isHiddenOrHasHiddenAncestor && settings.dji.isHiddenOrHasHiddenAncestor)
+    precondition(settings.sidebar.buttons.count == 3)
+    for page in SettingsPage.allCases {
+        let tab = settings.sidebar.buttons[page.rawValue]
+        precondition(tab.sendAction(tab.action, to: tab.target))
+        precondition(settings.sidebar.selection == page && tab.state == .on)
+        precondition(settings.sidebar.buttons.filter { $0.state == .on }.count == 1)
+    }
+    settings.show(.actions)
+    precondition(settings.rule.isHiddenOrHasHiddenAncestor && !settings.targetPicker.isHiddenOrHasHiddenAncestor)
+    precondition(!settings.timing.isEnabled && !settings.pin.isEnabled && !first.trial && first.delivery == .confirm)
+    settings.targetPicker.selectItem(at: 1)
+    settings.changeTarget()
+    precondition(first.fixedID == NativeApp.codex.rawValue && !first.needsLock)
+    let restoredTarget = Controller(defaults: prefs)
+    precondition(restoredTarget.fixedID == NativeApp.codex.rawValue)
+    restoredTarget.chooseTarget("com.apple.Terminal")
+    precondition(restoredTarget.fixedID == NativeApp.codex.rawValue)
+    prefs.set(true, forKey: "lockWindow")
+    precondition(!restoredTarget.inScope)
+    settings.refresh()
+    precondition(settings.pin.isEnabled)
+    settings.changePin()
+    precondition(!first.needsLock && first.fixedID == NativeApp.codex.rawValue)
+    settings.targetPicker.selectItem(at: 0)
+    settings.changeTarget()
+    precondition(first.fixedID == nil)
+    settings.show(.general)
+    first.toggleMaster()
+    precondition(!first.active && !first.listening && first.shortcut.current == nil)
+    precondition(!Controller(defaults: prefs).active)
+    first.menuNeedsUpdate(first.menu)
+    precondition(first.menu.item(withTitle: tr("启用语音控制", "Enable voice control"))?.state == .off)
+    settings.refresh()
+    precondition(!settings.dji.isEnabled && !settings.record.isEnabled && !settings.test.isEnabled)
+    first.toggle()
+    precondition(!first.enabled)
+    first.panelSubmit()
+    precondition(!first.voice.observing)
+    first.test()
+    precondition(!first.testing)
+    first.press(.panel)
+    precondition(!first.voice.observing)
+    first.toggleMaster()
+    settings.refresh()
+    precondition(first.active && !first.enabled && !first.panelShown && settings.dji.isEnabled)
+    precondition(!first.voice.finishPanel(submit: true).accepted && !first.voice.finishPanel(submit: false).accepted)
+    let screen = NSRect(x: 0, y: 24, width: 1440, height: 800)
+    let left = NSRect(x: -1440, y: 24, width: 1440, height: 800)
+    let size = panel.frame.size
+    let saved = NSPoint(x: -700, y: 130)
+    precondition(FloatingPanel.placement(saved: saved, size: size, screens: [screen,left]) == saved)
+    let moved = FloatingPanel.placement(saved: saved, size: size, screens: [screen])!
+    precondition(screen.contains(NSRect(origin: moved, size: size)))
+    precondition(FloatingPanel.placement(saved: nil, size: size, screens: []) == nil)
+    for state in [PanelState.off, .blocked, .waiting, .ready, .recording(true), .recording(false),
+                  .testing(2), .requested, .check] {
+        panel.render(state, status: "Test")
+        let buttons = panel.contentView!.subviews.compactMap { $0 as? PanelButton }
+        precondition(buttons.count == 2 && buttons.filter { !$0.isHidden }.count == 1 && buttons.allSatisfy { $0.image != nil && !$0.acceptsFirstResponder })
+    }
+    panel.render(.recording(true), status: "Test", canSubmit: true)
+    precondition(panel.frame.width == 274 && panel.contentView!.subviews.compactMap { $0 as? PanelButton }.allSatisfy { !$0.isHidden })
+    panel.render(.recording(true), status: "Test", canSubmit: false)
+    precondition(panel.frame.width == 230)
+    let small = NSSize(width: 44, height: 44)
+    let corner = NSRect(x: -1435, y: 33, width: 106, height: 60)
+    precondition(FloatingPanel.snap(corner, to: left) == left.origin)
+    let far = NSRect(x: 1324, y: 753, width: 106, height: 60)
+    precondition(FloatingPanel.snap(far, to: screen) == NSPoint(x: 1334, y: 764))
+    let middle = NSRect(x: 540, y: 430, width: 106, height: 60)
+    precondition(FloatingPanel.snap(middle, to: screen) == middle.origin)
+    for display in [left,screen] {
+        for x in [display.minX,display.maxX-small.width] {
+            for y in [display.minY,display.maxY-small.height] {
+                let initial = NSRect(origin: NSPoint(x:x,y:y),size:small)
+                let expanded = NSRect(origin: FloatingPanel.anchor(initial,size:size,screen:display),size:size)
+                precondition(display.contains(expanded))
+                precondition(FloatingPanel.anchor(expanded,size:small,screen:display) == initial.origin)
+            }
+        }
+    }
+    panel.render(.ready,status:"Test")
+    panel.collapseIfIdle(pointerInside:true)
+    precondition(!panel.compact)
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(panel.compact)
+    panel.render(.recording(true),status:"Test",seconds:61)
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact)
+    let texts = panel.contentView!.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
+    precondition(texts.contains { $0.stringValue.contains("01:01") })
+    panel.render(.blocked,status:"Access")
+    precondition(texts.contains { $0.stringValue == "Access" })
+    panel.render(.ready,status:"Test")
+    settings.automatic.state = .off
+    settings.changePanelMode()
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact && prefs.bool(forKey:"manualPanel"))
+    panel.render(.recording(false),status:"Test")
+    precondition(!panel.compact)
+    settings.automatic.state = .on
+    settings.changePanelMode()
+    panel.render(.unconfirmed,status:"Test")
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact && !panel.tucked)
+    panel.render(.check,status:"Check")
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact && !panel.tucked && texts.contains { $0.stringValue == "Check" })
+    let originalAppearance = panel.appearance
+    precondition(FloatingPanel.opacity(prefs, reduceTransparency: false) == 0.88)
+    let mic = panel.contentView!.subviews.compactMap { $0 as? PanelButton }.first!
+    let drop = panel.contentView!.subviews.compactMap { $0 as? EdgeDrop }.first!
+    for v in [40, 55, 70, 88, 100] {
+        settings.opacity.integerValue = v
+        settings.changeOpacity()
+        settings.refresh()
+        precondition(settings.opacity.integerValue == v)
+        panel.applyAppearance()
+        let expected = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : CGFloat(v) / 100
+        precondition(abs(panel.contentView!.layer!.backgroundColor!.alpha - max(0.70, expected)) < 0.001)
+        precondition(abs(settings.lensPreview.alphaValue - expected) < 0.001 && settings.sidebar.icon.alphaValue == 1)
+        panel.render(.ready, status: "")
+        precondition(mic.alphaValue == 1 && abs(drop.alphaValue - expected) < 0.001)
+        if let box = NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: box.midX, y: box.midY))
+            panel.collapseIfIdle(pointerInside: false)
+            precondition(panel.compact && !panel.tucked && abs(mic.alphaValue - expected) < 0.001)
+        }
+        panel.render(.recording(false), status: "")
+        precondition(mic.alphaValue == 1)
+        panel.render(.check, status: "Check")
+        precondition(panel.alphaValue == 1 && FloatingPanel.opacity(prefs, reduceTransparency: true) == 1)
+    }
+    let oldSubmit = prefs.object(forKey: "submit")
+    panel.appearance = NSAppearance(named: .aqua)
+    let light = panel.contentView!.layer!.backgroundColor!
+    precondition(light.alpha == 1)
+    panel.appearance = NSAppearance(named: .darkAqua)
+    let dark = panel.contentView!.layer!.backgroundColor!
+    precondition(dark != light && dark.alpha == 1)
+    for enabled in [true,false] {
+        prefs.set(enabled, forKey: "submit")
+        for mode in [PanelState.check, .recording(enabled), .requested, .blocked] {
+            panel.render(mode,status:"Test",canSubmit:enabled)
+            precondition(panel.contentView!.layer!.backgroundColor == dark)
+            panel.appearance = NSAppearance(named: .aqua)
+            precondition(panel.contentView!.layer!.backgroundColor == light)
+            panel.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+    prefs.removeObject(forKey: "panelOpacity")
+    prefs.set(oldSubmit, forKey: "submit")
+    panel.appearance = originalAppearance
+    panel.render(.testing(1),status:"Test")
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact)
+    if let box = NSScreen.main?.visibleFrame {
+        for x in [box.minX, box.midX - 29, box.midX, box.maxX - 44] {
+            panel.render(.ready, status: "")
+            panel.collapseIfIdle(pointerInside: false)
+            panel.setFrameOrigin(NSPoint(x: x, y: box.midY))
+            let point = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+            panel.render(.requested, status: "")
+            panel.render(.recording(true), status: "", canSubmit: true)
+            let controls = panel.contentView!.subviews.compactMap { $0 as? PanelButton }
+            let stop = controls.first { $0.action == #selector(Controller.panelAction) }!
+            let send = controls.first { $0.action == #selector(Controller.panelSubmit) }!
+            precondition(stop.frame.contains(panel.convertPoint(fromScreen: point)))
+            precondition(!send.frame.contains(panel.convertPoint(fromScreen: point)))
+            precondition(stop.frame.midY == send.frame.midY)
+            precondition(stop.frame.midX + send.frame.midX == panel.frame.width)
+            precondition(!stop.frame.intersects(send.frame))
+        }
+    }
+    first.useSystem()
+    prefs.set(true, forKey: "submit")
+    prefs.set(true, forKey: "enabled")
+    let next = Controller(defaults: UserDefaults(suiteName: suite)!)
+    precondition(next.systemOnly && next.auto && next.enabled && !next.panelShown)
+    next.toggle()
+    precondition(!next.enabled && !next.listening && next.auto)
+    next.menuNeedsUpdate(next.menu)
+    let secondSettings = Preferences(owner: next, app: nil)
+    precondition(!secondSettings.submit.isEnabled && secondSettings.submit.isHidden && next.auto)
+    precondition(next.menu.item(withTitle: tr("显示悬浮按钮", "Show floating button"))?.state == .off)
+    secondSettings.route.selectItem(at: 0)
+    secondSettings.changeRoute()
+    precondition(!next.systemOnly && secondSettings.submit.isEnabled)
+    precondition(secondSettings.busy.isEnabled)
+    precondition(next.delivery == .immediate && secondSettings.timing.isEnabled)
+    next.setRule(.nativeButton, for: NativeApp.codex.rawValue)
+    secondSettings.refresh()
+    precondition(!next.codexCanSubmit && !secondSettings.submit.isEnabled && !secondSettings.timing.isEnabled)
+    next.setRule(.inherit, for: NativeApp.codex.rawValue)
+    secondSettings.refresh()
+    precondition(next.codexCanSubmit && next.auto && secondSettings.timing.isEnabled)
+    for (index, timing) in Delivery.allCases.enumerated() {
+        secondSettings.timing.selectItem(at: index)
+        secondSettings.changeTiming()
+        precondition(next.delivery == timing && first.delivery == timing)
+    }
+    secondSettings.trial.state = .on
+    secondSettings.changeTrial()
+    precondition(next.trial && !secondSettings.timing.isEnabled && next.auto && !first.trial)
+    secondSettings.trial.state = .off
+    secondSettings.changeTrial()
+    precondition(!next.trial && secondSettings.timing.isEnabled)
+    for timing in [Delivery.confirm, .five, .ten] {
+        for trigger in [Trigger.receiver, .fn, .shortcut, .panel] {
+            let gate = ReviewGate(delivery: timing, count: 8, action: .send, now: ProcessInfo.processInfo.systemUptime)
+            panel.render(.requested, status: "", source: trigger, phase: .stopping, countdown: gate)
+            precondition(!panel.compact && !panel.tucked)
+            precondition(texts.contains { $0.stringValue == gate.display(now: ProcessInfo.processInfo.systemUptime, source: trigger).hint })
+        }
+    }
+    for choice in [BusyMode.queue, .steer, .manual] {
+        secondSettings.busy.selectItem(at: choice.rawValue)
+        secondSettings.changeBusy()
+        precondition(next.busyMode == choice)
+    }
+    secondSettings.route.selectItem(at: 1)
+    secondSettings.changeRoute()
+    precondition(next.systemOnly && !secondSettings.submit.isEnabled)
+    next.press()
+    precondition(next.status.hasPrefix(tr("就绪", "Ready")))
+    next.setRule(.disabled, for: "example.test")
+    precondition(next.rule(for: "example.test") == .disabled && next.rule(for: "example.other") == .inherit)
+    next.setRule(.system, for: "example.test")
+    precondition(first.rule(for: "example.test") == .system)
+    next.setRule(.inherit, for: "example.test")
+    precondition(next.rule(for: "example.test") == .inherit)
+    secondSettings.route.selectItem(at: 2)
+    secondSettings.changeRoute()
+    precondition(next.scoped && first.scoped && next.route(for: "com.openai.codex") == .codex)
+    precondition(next.route(for: "example.test") == .disabled)
+    next.setRule(.system, for: "example.test")
+    precondition(first.route(for: "example.test") == .system)
+    next.setRule(.inherit, for: "example.test")
+    precondition(first.route(for: "example.test") == .disabled)
+    next.sleepNow()
+    precondition(next.suspended && !next.listening && !next.testing)
+    next.wake()
+    // Wait for the scheduled wake callback, not one run-loop iteration.
+    // On a busy desktop the main queue can still be pending after 1 s.
+    let wakeDeadline = ProcessInfo.processInfo.systemUptime + 5
+    while next.suspended && ProcessInfo.processInfo.systemUptime < wakeDeadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    precondition(!next.suspended && !next.listening && next.status.hasPrefix(tr("就绪", "Ready")))
+    precondition(!TriggerResult.rejected("OK").accepted && TriggerResult.requested("OK").accepted)
+    precondition(next.voice.trigger(target: getpid(), route: .disabled, autoSend: true).accepted == false)
+    precondition(!next.voice.observing)
+    precondition(secondSettings.help.action == #selector(Controller.help))
+    precondition(secondSettings.fn.action == #selector(Preferences.changeFn))
+    precondition(next.menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.title.isEmpty })
+    for source in [Trigger.fn,.receiver] {
+        for enabled in [false,true] {
+            prefs.set(enabled,forKey:"submit")
+            panel.render(.recording(enabled),status:"",seconds:12,source:source)
+            let name = source == .fn ? "Fn" : "DJI"
+            let verb = enabled ? tr("发送","submit") : tr("停止","stop")
+            precondition(texts.contains { $0.stringValue.contains(name) && $0.stringValue.contains(verb) })
+            let actions = panel.contentView!.subviews.compactMap { $0 as? PanelButton }.filter { !$0.isHidden }
+            precondition(actions.count == 1 && actions[0].action == #selector(Controller.panelAction))
+            panel.render(.recording(false),status:"",manualReason:.draft,source:source)
+            precondition(texts.contains { $0.stringValue.contains(ManualReason.draft.message) })
+        }
+    }
+    precondition(StopPhase.dispatched(nil) == .uncertain)
+    for action in [ComposerAction.send, .steer, .queue] {
+        let phase = StopPhase.dispatched(action)
+        precondition(phase.detail != StopPhase.returned.detail && phase.symbol != "xmark")
+    }
+    for phase in StopPhase.allCases {
+        let result = TriggerResult.feedback(phase)
+        precondition(result.accepted == (phase != .uncertain))
+        panel.render(result.accepted ? .requested : .check, status: result.message, phase: phase)
+        precondition(mic.frame.width == (result.accepted ? 34 : 48))
+        precondition(texts.contains { $0.stringValue == phase.title })
+        precondition(texts.contains { $0.stringValue == phase.detail })
+    }
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_PREVIEW"] {
+        exportCandidates(panel, prefs: prefs, directory: folder)
+    }
+    print("Menu, panel, app rules, sleep/wake and preferences passed", Language.chinese ? "zh" : "en")
+}

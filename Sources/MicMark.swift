@@ -71,17 +71,110 @@ enum MicMark {
                 blue: CGFloat(value & 255)/255, alpha: 1)
     }
 
+    // Shared neutral crystal glass body. Keep tint whisper-quiet so the droplet
+    // reads like modern macOS Liquid Glass rather than a cyan jelly bubble.
+    static func fillLens(_ path: NSBezierPath, ready: Bool) {
+        let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if solid {
+            let colors = dark ? [0x24303a, 0x19222b] : [0xf5f8fa, 0xe5edf1]
+            NSGradient(colors: colors.map(rgb))!.draw(in: path, relativeCenterPosition: NSPoint(x: -0.22, y: 0.28))
+            if ready {
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                let b = path.bounds
+                let tint = rgb(0x52ebd0).withAlphaComponent(dark ? 0.14 : 0.16)
+                if let g = NSGradient(starting: tint, ending: tint.withAlphaComponent(0)) {
+                    let pt = NSPoint(x: b.minX + b.width * 0.62, y: b.minY + b.height * 0.20)
+                    g.draw(fromCenter: pt, radius: 0, toCenter: pt, radius: max(b.width, b.height) * 0.42, options: [])
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            return
+        }
+        let colors: [NSColor]
+        if dark {
+            colors = [
+                NSColor(white: 1.0, alpha: 0.16),
+                NSColor(srgbRed: 0.10, green: 0.14, blue: 0.18, alpha: 0.50),
+                NSColor(srgbRed: 0.06, green: 0.10, blue: 0.14, alpha: 0.68)
+            ]
+        } else {
+            colors = [
+                NSColor(white: 1.0, alpha: 0.84),
+                NSColor(srgbRed: 0.94, green: 0.96, blue: 0.97, alpha: 0.56),
+                NSColor(srgbRed: 0.86, green: 0.90, blue: 0.93, alpha: 0.74)
+            ]
+        }
+        let locations: [CGFloat] = [0.0, 0.58, 1.0]
+        if let grad = NSGradient(colors: colors, atLocations: locations, colorSpace: .sRGB) {
+            grad.draw(in: path, relativeCenterPosition: NSPoint(x: -0.25, y: 0.30))
+        }
+        // Restrained bottom focal caustic glow.
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        let causticColor = ready
+            ? rgb(0x52ebd0).withAlphaComponent(dark ? 0.22 : 0.20)
+            : NSColor.white.withAlphaComponent(dark ? 0.10 : 0.18)
+        if let caustic = NSGradient(starting: causticColor, ending: causticColor.withAlphaComponent(0)) {
+            let b = path.bounds
+            let pt = NSPoint(x: b.midX + b.width * 0.10, y: b.minY + b.height * 0.18)
+            caustic.draw(fromCenter: pt, radius: 0, toCenter: pt, radius: max(b.width, b.height) * 0.42, options: [])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
     // Vector artwork for the 44-point control. The status-bar template stays separate.
     static func drawControl(ready: Bool) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        let disc = NSBezierPath(ovalIn: NSRect(x: 0.5, y: 0.5, width: 43, height: 43))
-        let colors = ready ? [0xdcfff5, 0x90f2df, 0x3fc7c6] : [0xdff5ff, 0x9bd9ff, 0x6796ec]
-        NSGradient(colors: colors.map(rgb))!.draw(in: disc, angle: -60)
-        stroke(disc, 0.7, NSColor.white.withAlphaComponent(0.74))
+        let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let disc = NSBezierPath(ovalIn: NSRect(x: 0.75, y: 0.75, width: 42.5, height: 42.5))
+        fillLens(disc, ready: ready)
+
+        // Soft upper-left domed glass sheen clipped inside disc.
+        NSGraphicsContext.saveGraphicsState()
+        disc.addClip()
+        let sheenColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.44)
+        if let sheen = NSGradient(starting: sheenColor, ending: sheenColor.withAlphaComponent(0)) {
+            let pt = NSPoint(x: 14, y: 34)
+            sheen.draw(fromCenter: pt, radius: 0, toCenter: pt, radius: 14, options: [])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        // True gradient-stroked optical inner rim via CoreGraphics stroked path clip.
+        if let cg = NSGraphicsContext.current?.cgContext {
+            cg.saveGState()
+            let rimRect = CGRect(x: 1.35, y: 1.35, width: 41.3, height: 41.3)
+            cg.addEllipse(in: rimRect)
+            cg.setLineWidth(0.9)
+            cg.replacePathWithStrokedPath()
+            cg.clip()
+            let rimColors = dark
+                ? [NSColor.white.withAlphaComponent(0.44).cgColor,
+                   NSColor.white.withAlphaComponent(0.06).cgColor,
+                   NSColor.white.withAlphaComponent(0.20).cgColor]
+                : [NSColor.white.withAlphaComponent(0.94).cgColor,
+                   NSColor.white.withAlphaComponent(0.22).cgColor,
+                   NSColor.white.withAlphaComponent(0.56).cgColor]
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            if let grad = CGGradient(colorsSpace: space, colors: rimColors as CFArray, locations: [0.0, 0.52, 1.0]) {
+                cg.drawLinearGradient(grad, start: CGPoint(x: 6, y: 42), end: CGPoint(x: 38, y: 2), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+            cg.restoreGState()
+        }
+
+        // Outer 0.5pt meniscus dark hairline keeps the droplet crisp on pure white and dark backgrounds.
+        let outerAlpha: CGFloat = highContrast ? (dark ? 0.56 : 0.42) : (dark ? 0.36 : 0.21)
+        stroke(NSBezierPath(ovalIn: NSRect(x: 0.5, y: 0.5, width: 43, height: 43)), 0.5,
+               NSColor.black.withAlphaComponent(outerAlpha))
+
+        NSGraphicsContext.saveGraphicsState()
         let pose = NSAffineTransform()
-        pose.translateX(by: 22, yBy: 22)
+        pose.translateX(by: 22, yBy: 21.6)
         pose.rotate(byDegrees: -7)
+        pose.scale(by: 0.90)
         pose.translateX(by: -22, yBy: -22)
         pose.concat()
 
@@ -92,8 +185,8 @@ enum MicMark {
         let caseShape = rounded(12.2, 5.2, 19.2, 23, 4.2)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
-        shadow.shadowColor = rgb(0x072642).withAlphaComponent(0.36)
-        shadow.shadowBlurRadius = 2.2
+        shadow.shadowColor = rgb(0x072642).withAlphaComponent(0.34)
+        shadow.shadowBlurRadius = 2.4
         shadow.shadowOffset = NSSize(width: 0, height: -1.1)
         shadow.set()
         rgb(0x111f30).setFill()
@@ -103,7 +196,8 @@ enum MicMark {
         gradient(caseShape, [0x23384a,0x53677a,0x263949,0x0a1729],0)
         gradient(rounded(14.7,5.7,16.3,22.5,3.7), [0x0e1a2b,0x283a4a,0x101a2b],55)
         gradient(rounded(31.1,13.7,1.9,5,0.9), [0xff7135,0xffb54f],90)
-        rgb(ready ? 0x6effdc : 0x9ddbff).setFill()
+        let waveColor = ready ? (dark ? 0x6effdc : 0x14b592) : (dark ? 0x9bd6f4 : 0x3b7fa0)
+        rgb(waveColor).setFill()
         for (x,h): (CGFloat,CGFloat) in [(17.5,2.6),(20,5.5),(22.5,8.5),(25,4.5),(27.5,2.5)] {
             rounded(x,12.7-h/2,1.45,h,0.72).fill()
         }
@@ -135,6 +229,7 @@ enum MicMark {
             (k % 3 == 0 ? NSColor.white : rgb(0x07162c)).withAlphaComponent(0.09).setFill()
             lock.fill()
         }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private static func drawTransmitter() {
