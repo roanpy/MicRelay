@@ -6,11 +6,13 @@ import CoreAudio
 enum RelayEvent: Equatable {
     case started, stopping, handoff, stopped, sent, queued, steered, uncertain
     case rejected, interrupted, timedOut, permission, counting, retrying, exhausted
+    case system(SystemDictationCommand?)
     case receiverReady, disconnected, otherInput, noInput
     case manual(ManualReason), preserved(ManualReason), requested(ComposerAction), textRemaining
 
     var title: String {
         switch self {
+        case .system(let command): return TriggerResult.system(command).message
         case .started: return tr("已确认听写", "Dictation detected")
         case .stopping: return tr("正在确认停止", "Checking stop")
         case .handoff: return tr("换键仅停止 · 禁止发送", "Trigger changed · Stop only")

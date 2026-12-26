@@ -4,6 +4,39 @@ import ServiceManagement
 // Compiled only for the isolated app harness, never into a distribution build.
 @MainActor
 func runAppSmokeTests() {
+    if ProcessInfo.processInfo.environment["MICRELAY_DIRECTORY_CHECK"] == "1" {
+        let start = ProcessInfo.processInfo.systemUptime
+        let matches = AppSuggestion.installed()
+        let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        print("Exact local bundle matches", matches.count, "of", AppSuggestion.all.count)
+        print("Lookup time (ms)", String(format: "%.2f", elapsed))
+        return
+    }
+    if ProcessInfo.processInfo.environment["MICRELAY_BENCHMARK"] == "1" {
+        let domain = "MicRelay.benchmark." + UUID().uuidString
+        let storage = UserDefaults(suiteName: domain)!
+        defer { storage.removePersistentDomain(forName: domain) }
+        let client = Controller(defaults: storage)
+        defer { NSStatusBar.system.removeStatusItem(client.item) }
+        for count in [0, 100] {
+            let rules = Dictionary(uniqueKeysWithValues: (0..<count).map { ("org.example.app\($0)", "system") })
+            storage.set(rules, forKey: "appRules")
+            let panel = Preferences(owner: client, app: nil)
+            for page in SettingsPage.allCases {
+                panel.show(page)
+                panel.refresh()
+                var samples = [Double]()
+                for _ in 0..<31 {
+                    let start = ProcessInfo.processInfo.systemUptime
+                    autoreleasepool { panel.refresh() }
+                    samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                }
+                samples.sort()
+                print("rules=\(count) page=\(page) median_ms=\(String(format: "%.3f", samples[15])) p95_ms=\(String(format: "%.3f", samples[29]))")
+            }
+        }
+        return
+    }
     let agKeys = DictationKey.antigravityEvents()!
     precondition(agKeys.map(\.type) == [.keyDown, .keyUp])
     precondition(agKeys.allSatisfy { $0.flags == .maskControl && $0.getIntegerValueField(.keyboardEventKeycode) == 46 })

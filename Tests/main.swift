@@ -1,6 +1,18 @@
 import Foundation
 var count = 0
 var reads = 0
+for title in ["Start Dictation…", "Start Dictation...", "開始聽寫", " 开始听写 "] {
+    check(SystemDictationCommand.select(titles: ["Copy", title], startOnly: true) == .item(1, .start))
+    check(SystemDictationCommand.select(titles: [title, title], startOnly: false) == .blocked)
+    check(SystemDictationCommand.select(titles: [title, "Stop Dictation"], startOnly: false) == .blocked)
+}
+for title in ["停止听写", "停止聽寫", "Stop Dictation…"] {
+    check(SystemDictationCommand.select(titles: [title], startOnly: true) == .blocked)
+    check(SystemDictationCommand.select(titles: [title], startOnly: false) == .item(0, .stop))
+}
+for title in ["Voice", "Mic", "Start dictation and send", "Voice Call", "Start… Dictation", "Dictate", "开始语音聊天", "发送语音", ""] {
+    check(SystemDictationCommand.select(titles: [title], startOnly: false) == .missing)
+}
 let chatID = "12345678-abcd-4abc-b123-0123456789ab"
 let chatURL = "codex://threads/" + chatID
 check(CodexBookmark(chatID.uppercased())?.url.absoluteString == chatURL)
@@ -551,6 +563,14 @@ for suffix in ["\n", "\r", "\r\n", "\u{2028}", "\u{0}"] {
 }
 let systemExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/system.json")))
 check(systemExample.rules == ["com.apple.Notes":"system", "com.apple.TextEdit":"system"])
+let assistants = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/assistants.json")))
+check(assistants.rules.count == 4)
+check(assistants.rules.values.allSatisfy { $0 == "system" })
+check(NativeApp.presets.allSatisfy { assistants.rules[$0.rawValue] == nil })
+for id in assistants.rules.keys {
+    check(Route.select(id, systemOnly: false, rule: .system, scoped: true) == .system)
+    check(Route.select(id, systemOnly: false, scoped: true) == .disabled)
+}
 let manualExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/manual.json")))
 check(manualExample.rules[NativeApp.codex.rawValue] == AppRule.nativeButton.rawValue)
 check(manualExample.rules[NativeApp.antigravity.rawValue] == AppRule.antigravity.rawValue)

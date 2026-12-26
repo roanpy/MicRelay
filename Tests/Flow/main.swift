@@ -45,6 +45,9 @@ if CommandLine.arguments.contains("--fixture") {
             self.group = group
             self.mode = mode
         }
+        @objc func dictationItem(_ sender: NSMenuItem) {
+            n[sender.tag] += 1
+        }
         func buttons(_ names: [String]) {
             for v in group.subviews where v is NSButton { v.removeFromSuperview() }
             for (i,name) in names.enumerated() {
@@ -121,6 +124,25 @@ if CommandLine.arguments.contains("--fixture") {
         }
     }
     let fixture = Fixture(editor, group, scenario)
+    if scenario.hasPrefix("system") {
+        let bar = NSMenu()
+        let first = NSMenuItem(); first.submenu = NSMenu(); bar.addItem(first)
+        let edit = NSMenu(title: "Fixture Edit")
+        edit.autoenablesItems = false
+        let parent = NSMenuItem(title: "Fixture Edit", action: nil, keyEquivalent: "")
+        parent.submenu = edit
+        bar.addItem(parent)
+        let titles = scenario == "systemDuplicate" ? ["Start Dictation…", "Stop Dictation"] :
+            [scenario == "systemStop" || scenario == "systemRecall" ? "Stop Dictation" :
+                scenario == "systemMissing" ? "Start Voice Call" : "Start Dictation…"]
+        for title in titles {
+            let item = edit.addItem(withTitle: "Fixture " + title, action: #selector(Fixture.dictationItem(_:)), keyEquivalent: "")
+            item.target = fixture
+            item.tag = title.hasPrefix("Stop") ? 1 : 0
+            item.isEnabled = scenario != "systemDisabled"
+        }
+        app.mainMenu = bar
+    }
     fixture.buttons(["ag","agButton","custom"].contains(scenario) ? ["Start voice input (Ctrl+M)", "Send"] : ["Dictate"])
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: fixture.key)
     if scenario == "windows" {
@@ -178,6 +200,20 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         let current = Focus.current()
         print(name, "fixture unavailable", "controls", ready(current), "length", current?.characterCount as Any)
         return false
+    }
+    if name.hasPrefix("system") {
+        let result = voice.trigger(target: focus.pid, route: .system, autoSend: true, source: .fn,
+                                   expected: focus, startOnly: name == "systemRecall")
+        Thread.sleep(forTimeInterval: 0.25)
+        control.fileHandleForWriting.write(Data([1]))
+        child.waitUntilExit()
+        let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let expected = name == "systemStart" ? "1,0,0,0,0" : name == "systemStop" ? "0,1,0,0,0" : "0,0,0,0,0"
+        let ok = !voice.observing && counts == expected && result.accepted == (expected != "0,0,0,0,0")
+        print(name, counts, result.message, ok ? "PASS" : "FAIL")
+        fflush(stdout)
+        return ok
     }
     if name == "windows" || name == "single" {
         guard let app = NSRunningApplication(processIdentifier: focus.pid) else { print("fixture app unavailable"); return false }
@@ -279,6 +315,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
 var cases = ["swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","single","windows","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
+cases = ["systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall"] + cases
 cases += ["alternateDisabled","alternateDelayed","alternateEnabled","alternateMissing","alternateAfterKey","alternateSingle","alternateAttachment","alternateClick","alternateKey","alternateModifier"]
 #endif
 try MainActor.assumeIsolated { for name in cases { if try !run(name) { exit(1) } } }

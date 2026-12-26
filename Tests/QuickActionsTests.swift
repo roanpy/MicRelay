@@ -267,4 +267,72 @@ func testQuickActions() {
     precondition(picker() == nil)
     data.set("codex://threads/new", forKey: "codexBookmark")
     precondition(client.bookmark == nil)
+
+    // An installed-app suggestion is presentation only, even with a local
+    // Codex auto-send preference and alternate steering enabled.
+    data.removeObject(forKey: "fixedApp")
+    data.removeObject(forKey: "lockWindow")
+    data.removeObject(forKey: "appRules")
+    ui.show(.apps)
+    let all = AppSuggestion.all
+    precondition(Set(all.map(\.id)).count == all.count)
+    let sampleMenu = ui.suggestionMenu(all, owner: client)
+    let choices = sampleMenu.items.flatMap { $0.submenu?.items ?? [] }
+    precondition(choices.count == all.count && ui.suggestionMenu([], owner: client).items.count == 1)
+    precondition(AppSuggestion.displayName("com.openai.codex", fallback: "ChatGPT") == "Codex")
+    precondition(AppSuggestion.find("com.openai.chat")?.title == "ChatGPT")
+    for entry in all {
+        let id = entry.id
+        precondition(Route.configurable(id) && !NativeApp.presets.contains { $0.rawValue == id })
+        precondition(client.profile(for: id).route == .disabled && client.profile(for: id).submission == nil)
+        precondition((try? RuleFile([id: "system"])) != nil && (try? RuleFile([id: "nativeButton"])) == nil)
+        precondition(NativeApp.buttons(for: id)?.canSubmit == false)
+        precondition(NativeApp.buttons(for: id)?.allowsControlM == false)
+        precondition(NSImage(systemSymbolName: entry.category.icon, accessibilityDescription: nil) != nil)
+        let option = choices.first { $0.representedObject as? String == id }!
+        ui.pickSuggested(option)
+        precondition(ui.application.selectedItem?.representedObject as? String == id)
+        precondition(!ui.useSystem.isHiddenOrHasHiddenAncestor && ui.submit.isHidden && ui.busy.isHidden)
+        precondition(ui.useSystem.accessibilityLabel()?.contains(entry.title) == true)
+        precondition(!ui.manualCard.keyboard.isHiddenOrHasHiddenAncestor)
+        precondition(ui.manualCard.keyboard.action == #selector(Controller.openKeyboardSettings))
+        precondition(!ui.manualCard.keyboard.frame.intersects(ui.useSystem.frame))
+    }
+    precondition(client.configuredIDs.isEmpty && client.auto && !client.voice.observing)
+    let gemini = "com.google.GeminiMacOS"
+    let geminiItem = choices.first { $0.representedObject as? String == gemini }!
+    ui.pickSuggested(geminiItem)
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        try! renderThemes("enable", folder: folder)
+    }
+    ui.show(.actions)
+    ui.enableSystem()
+    precondition(client.route(for: gemini) == .disabled)
+    ui.show(.apps)
+    precondition(ui.useSystem.sendAction(ui.useSystem.action, to: ui.useSystem.target))
+    precondition(client.configuredIDs == [gemini] && client.profile(for: gemini).route == .system)
+    precondition(client.profile(for: gemini).submission == nil && ui.useSystem.isHidden && ui.submit.isHidden)
+    precondition(client.auto && client.busyMode == .steer && client.fixedID == nil)
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        try! renderThemes("manual", folder: folder)
+    }
+    ui.show(.actions)
+    let retained = ui.targetPicker.itemArray.first { $0.representedObject as? String == gemini }!
+    ui.refresh()
+    precondition(ui.targetPicker.itemArray.contains { $0 === retained })
+    data.set([gemini: "disabled"], forKey: "appRules")
+    ui.refresh()
+    precondition(!ui.targetPicker.itemArray.contains { $0.representedObject as? String == gemini })
+    data.set(true, forKey: "allApps")
+    data.removeObject(forKey: "appRules")
+    ui.refresh()
+    precondition(ui.targetPicker.itemArray.contains { $0.representedObject as? String == gemini })
+    data.removeObject(forKey: "allApps")
+    ui.refresh()
+    precondition(!ui.targetPicker.itemArray.contains { $0.representedObject as? String == gemini })
+    for action: SystemDictationCommand? in [.start, .stop, nil] {
+        precondition(RelayEvent.system(action).title == TriggerResult.system(action).message)
+        precondition(RelayEvent.system(action).cue(source: .receiver, enabled: true) == nil)
+    }
+    print("App directory, manual activation and target refresh passed", all.count)
 }

@@ -28,7 +28,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var needsLock: Bool { defaults.bool(forKey: "lockWindow") }
     var fixedName: String? {
         guard let id = fixedID else { return nil }
-        return NativeApp.presets.first { $0.rawValue == id }?.name ?? id
+        return AppSuggestion.displayName(id, fallback: id)
     }
     private var codexPolicy: LocalSubmission { .codex(defaults) }
     var delivery: Delivery { codexPolicy.delivery }
@@ -378,8 +378,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.addSubview(statusDot)
         }
         statusDot.color = statusColor
-        button?.toolTip = "MicRelay · " + menuStatus + tr("\n⌥ 点按启停  ·  ⇧ 点按测试", "\n⌥ Click to toggle  ·  ⇧ Click to test")
-        button?.setAccessibilityLabel("MicRelay，" + menuStatus)
+        let summary = "MicRelay · " + menuStatus
+        button?.toolTip = summary + tr("\n⌥ 点按启停  ·  ⇧ 点按测试", "\n⌥ Click to toggle  ·  ⇧ Click to test")
+        button?.setAccessibilityLabel(summary)
         let countdown = voice.review.map { review -> String in
             let left = Int(max(0, ceil(review.deadline - ProcessInfo.processInfo.systemUptime)))
             return (review.delivery == .confirm ? " ? " : " ") + "\(left)s"
@@ -521,9 +522,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func show(_ text: String) {
         feedback?.invalidate()
         status = text
-        updateIcon()
-        menu.item(withTag: 101)?.title = menuStatus
-        headerStatus?.stringValue = menuStatus
+        let message = menuStatus
+        menu.item(withTag: 101)?.title = message
+        headerStatus?.stringValue = message
         headerIcon?.image = MicMark.appIcon
         refreshPanel()
     }
@@ -670,6 +671,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         seconds = 0
         transient = result.accepted ? .requested : .check
         show(result.message)
+        if case .system(let action) = result { record(.system(action), source: source) }
         if !result.accepted { record(.rejected, source: source) }
         if voice.stopping { record(.stopping, source: source); watchStop(); return }
         watchSession()
@@ -732,7 +734,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         openReceiver(profile)
-        updateIcon()
         refreshPanel()
     }
 
@@ -905,6 +906,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncKeyboard()
     }
 
+    @objc func openKeyboardSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func fnSettings() -> Bool {
         if fnEnabled {
             defaults.set(false, forKey: "fnPair")
@@ -924,10 +931,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             prompt.addButton(withTitle: tr("设置其他快捷键", "Choose another shortcut"))
             let choice = prompt.runModal()
             if choice == .alertThirdButtonReturn { return true }
-            if choice == .alertSecondButtonReturn,
-               let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-                NSWorkspace.shared.open(url)
-            }
+            if choice == .alertSecondButtonReturn { openKeyboardSettings() }
             return false
         }
         prompt.messageText = tr("启用双击 Fn 控制听写？", "Use double Fn for dictation?")

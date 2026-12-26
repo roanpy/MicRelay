@@ -7,10 +7,13 @@
 
 **0.9.4 Beta · Build 29** is a prerelease. [1.3.1 remains available](https://github.com/roanpy/MicRelay/releases/tag/v1.3.1). This build is not notarized by Apple. Quit and back up the previous copy first. Settings carry over and permissions may need renewal.
 
-## 0.9.6 Beta · Build 34 (source preview)
+## 0.9.7 Beta · Build 35 (source preview)
 
 The download above and the instructions below this section refer to Build 29. This candidate uses the same local preferences. Back up and quit the previous copy before switching. macOS may require permission again.
 
+- **Find apps** in App rules → Add app. The directory shows locally matched assistants, writing tools, messengers, browsers and developer tools. Use Browse other apps for anything else. Choose Use macOS Dictation to set a rule for that app. This does not change system permissions or turn on Dictation in macOS.
+- **Dictate** after enabling Dictation in Keyboard settings. Focus an editable field and trigger with Fn, DJI, a shortcut or the floating button. MicRelay prefers one explicit, enabled Edit menu command. Use the system controls to finish when no clear stop action is available. Review and send manually. Browser rules apply across sites. Avoid embedded terminals.
+- **Import rules** with the [four-assistant example](Examples/assistants.json). Review the bundle IDs before merging. Detection does not establish live compatibility. See [coverage](docs/COMPATIBILITY.md#build-35).
 - **Request feedback** shows the action sent to Codex once. “Editor cleared” describes the local editor only. “Clear unknown” means you should check the conversation and queue first. MicRelay never retries. If text remains, review it before sending manually.
 - **Control target** shows the active app when Settings opened or your fixed target. “Fn / DJI” means both triggers are configured. Check Controls for permissions and receiver availability. Click the floating control when an app is off to review rules or target settings.
 - All three settings pages share aligned controls. Find Recent activity beside Devices and access. On either screen edge, Stop stays on the side closest to the original microphone.

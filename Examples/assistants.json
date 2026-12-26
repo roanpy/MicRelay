@@ -1,0 +1,9 @@
+{
+  "format": "MicRelay/1",
+  "rules": {
+    "com.openai.chat": "system",
+    "com.google.GeminiMacOS": "system",
+    "com.microsoft.copilot-mac": "system",
+    "com.anthropic.claudefordesktop": "system"
+  }
+}

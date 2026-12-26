@@ -264,7 +264,7 @@ enum MicMark {
 
 // Keep the state indicator in color without tinting the template or intercepting clicks.
 final class StatusDot: NSView {
-    var color: NSColor = .systemGray { didSet { needsDisplay = true } }
+    var color: NSColor = .systemGray { didSet { if color != oldValue { needsDisplay = true } } }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {

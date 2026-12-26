@@ -399,18 +399,20 @@ enum TriggerResult {
     case requested(String)
     case rejected(String)
     case preserved(ManualReason)
+    case system(SystemDictationCommand?)
     case feedback(StopPhase)
     var phase: StopPhase? { if case .feedback(let phase) = self { return phase }; return nil }
     var message: String {
         switch self {
         case .requested(let message), .rejected(let message): return message
+        case .system(let command): return command?.message ?? tr("已请求系统听写", "Dictation requested")
         case .preserved(let reason): return tr("已停止 · ", "Stopped · ") + reason.message
         case .feedback(let phase): return phase.message
         }
     }
     var accepted: Bool {
         switch self {
-        case .requested: return true
+        case .requested, .system: return true
         case .feedback(let phase): return !phase.needsReview
         case .rejected, .preserved: return false
         }
@@ -813,7 +815,7 @@ final class Dictation {
         case .system:
             reset()
             guard focus.acceptsDictation else { return .rejected(tr("请点入可编辑输入框", "Select an editable field")) }
-            return systemDictation(focus)
+            return systemDictation(focus, startOnly: startOnly)
         case .controls(let profile):
             return controlDictation(focus, in: profile, viaButton: viaButton)
         case .codex:
@@ -891,22 +893,46 @@ final class Dictation {
         }
     }
 
-    private func systemDictation(_ focus: Focus) -> TriggerResult {
+    private func systemDictation(_ focus: Focus, startOnly: Bool) -> TriggerResult {
+        let blocked = TriggerResult.rejected(tr("请检查编辑菜单中的听写", "Check Edit → Dictation"))
         if let bar = element(AXUIElementCreateApplication(focus.pid), kAXMenuBarAttribute) {
-            for menu in children(bar) where ["Edit", "编辑", "編輯"].contains(attr(menu, kAXTitleAttribute) as? String ?? "") {
-                for item in children(menu).flatMap(children) {
-                    let title = attr(item, kAXTitleAttribute) as? String ?? ""
-                    let names = ["Start Dictation", "Stop Dictation", "开始听写", "停止听写", "開始聽寫", "停止聽寫"]
-                    let name = title.replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "")
-                    guard names.contains(name) else { continue }
-                    guard attr(item, kAXEnabledAttribute) as? Bool == true, Focus.current() == focus,
-                          AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
-                        return .rejected(tr("请检查系统听写", "Check macOS Dictation"))
-                    }
-                    return .requested(tr("系统听写 · 手动发送", "Dictation · Manual send"))
+            #if FLOW_TEST
+            // AppKit can append a real Start Dictation item to Edit. Never
+            // allow an OS-provided command into the fixture action set.
+            let menuNames: Set<String> = ["Fixture Edit"]
+            let itemPrefix = "Fixture "
+            #else
+            let menuNames = SystemDictationCommand.editMenus
+            let itemPrefix = ""
+            #endif
+            let menus = children(bar).filter { menuNames.contains(attr($0, kAXTitleAttribute) as? String ?? "") }
+            guard menus.count <= 1 else { return blocked }
+            if let menu = menus.first {
+                let entries = children(menu).flatMap(children).filter { attr($0, kAXRoleAttribute) as? String == "AXMenuItem" }
+                let labels = entries.map { attr($0, kAXTitleAttribute) as? String ?? "" }
+                let titles = labels.map { label in
+                    itemPrefix.isEmpty ? label : label.hasPrefix(itemPrefix) ? String(label.dropFirst(itemPrefix.count)) : ""
+                }
+                switch SystemDictationCommand.select(titles: titles, startOnly: startOnly) {
+                case .blocked: return blocked
+                case .missing: break
+                case .item(let index, let command):
+                    let item = entries[index]
+                    guard attr(item, kAXEnabledAttribute) as? Bool == true,
+                          attr(item, kAXTitleAttribute) as? String == labels[index],
+                          focus.acceptsDictation, VoiceTarget.front?.processIdentifier == focus.pid,
+                          Focus.current() == focus, AXIsProcessTrusted(),
+                          AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { return blocked }
+                    return .system(command)
                 }
             }
         }
+        #if FLOW_TEST || SMOKE_TEST
+        // Even when macOS owns double Fn, a fixture must never post global events.
+        return blocked
+        #else
+        // A toggle cannot guarantee a start when recalling a fixed target.
+        guard !startOnly else { return blocked }
         // Never feed our own Fn listener or simulate a remapped system shortcut.
         guard FnShortcut.nativeDoubleFn else { return .rejected(tr("请从编辑菜单启动听写", "Use Edit → Dictation")) }
         guard Focus.current() == focus else { return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }
@@ -920,7 +946,8 @@ final class Dictation {
             key.post(tap: .cghidEventTap)
             usleep(25000)
         }
-        return .requested(tr("系统听写 · 手动发送", "Dictation · Manual send"))
+        return .system(nil)
+        #endif
     }
 }
 

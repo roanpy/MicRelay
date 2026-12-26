@@ -9,6 +9,8 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private typealias Grid = SettingsGrid
     private unowned let owner: Controller
     let application = NSPopUpButton()
+    let manualCard = ManualRuleCard()
+    var useSystem: NSButton { manualCard.useSystem }
     private let addButton = NSButton()
     private let removeButton = NSButton()
     private var originalAppID: String?
@@ -46,8 +48,6 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private let apps = NSView()
     private var sendRows = [NSView]()
     private var linkRows = [NSView]()
-    private let manualTitle = NSTextField(labelWithString: "")
-    private let manualHint = NSTextField(wrappingLabelWithString: "")
     private let details = NSTextField(labelWithString: "")
     let record = NSButton()
     let appRecord = NSButton()
@@ -213,7 +213,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         route.addItems(withTitles: [tr("自动选择", "Automatic"), tr("仅 macOS 听写", "macOS Dictation only"), tr("仅已启用的应用", "Enabled apps only")])
         row(tr("全局范围", "Global scope"), route, 365, #selector(changeRoute))
         headerAction(addButton, symbol: "plus.circle", label: tr("添加应用…", "Add app…"),
-                     card: Grid.first, trailing: Grid.page.width, action: #selector(chooseApp))
+                     card: Grid.first, trailing: Grid.page.width, action: #selector(addApplication))
         headerAction(removeButton, symbol: "minus.circle", label: tr("移除规则", "Remove rule"),
                      card: Grid.first, trailing: addButton.frame.minX - 12, action: #selector(removeRule), primary: false)
         divider(341)
@@ -264,13 +264,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         bookmarkButton.title = tr("设置链接…", "Set link…")
         row(tr("常用对话", "Saved chat"), bookmarkButton, 55, #selector(editBookmark))
         linkRows = Array(view.subviews.dropFirst(firstLink))
-        manualTitle.frame = Grid.text(154, 19)
-        manualTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-        view.addSubview(manualTitle)
-        manualHint.frame = Grid.text(100, 48)
-        manualHint.font = .systemFont(ofSize: 12)
-        manualHint.textColor = .secondaryLabelColor
-        view.addSubview(manualHint)
+        manualCard.install(in: view, target: self, owner: owner)
 
         view = actions
         group(tr("控制目标", "Target"), "scope", Grid.first)
@@ -342,7 +336,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
 
     private func insertApp(_ name: String, id: String?) {
         if let id, item(for: id) != nil { return }
-        let entry = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+        let entry = NSMenuItem(title: id.map { AppSuggestion.displayName($0, fallback: name) } ?? name, action: nil, keyEquivalent: "")
         entry.representedObject = id
         entry.toolTip = id
         application.menu?.addItem(entry)
@@ -358,7 +352,25 @@ final class Preferences: NSPanel, NSWindowDelegate {
         return true
     }
 
-    @objc private func chooseApp() {
+    @objc private func addApplication() {
+        let menu = suggestionMenu(AppSuggestion.installed(), owner: owner)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: addButton)
+    }
+
+    @objc func pickSuggested(_ option: NSMenuItem) {
+        guard let id = option.representedObject as? String, let entry = AppSuggestion.find(id),
+              selectApp(id, name: entry.title) else { return }
+        changeApplication()
+    }
+
+    @objc func enableSystem() {
+        guard sidebar.selection == .apps, !useSystem.isHiddenOrHasHiddenAncestor,
+              let id = appID, owner.route(for: id) == .disabled,
+              rules.contains(.system), !NativeApp.presets.contains(where: { $0.rawValue == id }) else { return }
+        applyRule(.system, for: id)
+    }
+
+    @objc func chooseApp() {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.applicationBundle]
         picker.allowsMultipleSelection = false
@@ -463,30 +475,44 @@ final class Preferences: NSPanel, NSWindowDelegate {
         refresh()
     }
 
+    // Rebuild only the menu presentation. No cached decision is used to
+    // activate a target or authorize dictation.
+    private struct TargetOptions: Equatable {
+        let ids: [String]
+        let rules: [String: String]
+        let fixed: String?
+        let system: Bool
+        let scoped: Bool
+    }
+    private var lastOptions: TargetOptions?
+
     private func refreshActions() {
-        targetPicker.removeAllItems()
-        targetPicker.addItem(withTitle: tr("跟随前台应用", "Follow active app"))
-        var ids = Set<String>()
-        for entry in application.itemArray {
-            guard let id = entry.representedObject as? String,
-                  owner.route(for: id) != .disabled || id == owner.fixedID else { continue }
-            ids.insert(id)
-            let option = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
-            option.representedObject = id
-            option.toolTip = id
-            targetPicker.menu?.addItem(option)
+        let stored = owner.defaults.dictionary(forKey: "appRules") ?? [:]
+        let ids = application.itemArray.compactMap { $0.representedObject as? String }
+        let options = (stored as? [String: String]).map {
+            TargetOptions(ids: ids, rules: $0, fixed: owner.fixedID, system: owner.systemOnly, scoped: owner.scoped)
         }
-        if let id = owner.fixedID {
-            if !ids.contains(id) {
-                let option = NSMenuItem(title: id, action: nil, keyEquivalent: "")
+        if options == nil || options != lastOptions {
+            lastOptions = options
+            targetPicker.removeAllItems()
+            targetPicker.addItem(withTitle: tr("跟随前台应用", "Follow active app"))
+            let fixed = owner.fixedID
+            let choices = application.itemArray.compactMap { entry -> (String, String)? in
+                guard let id = entry.representedObject as? String,
+                      id == fixed || owner.route(for: id) != .disabled else { return nil }
+                return (id, entry.title)
+            }
+            func add(_ id: String, _ title: String) {
+                let option = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 option.representedObject = id
+                option.toolTip = id
                 targetPicker.menu?.addItem(option)
             }
-            targetPicker.select(targetPicker.itemArray.first { $0.representedObject as? String == id })
+            for (id, title) in choices { add(id, title) }
+            if let fixed, !ids.contains(fixed) { add(fixed, owner.fixedName ?? fixed) }
         }
+        targetPicker.select(targetPicker.itemArray.first { $0.representedObject as? String == owner.fixedID })
         targetPicker.toolTip = owner.fixedID
-        bookmarkButton.title = owner.bookmark == nil ? tr("设置链接…", "Set link…") : tr("编辑或移除…", "Edit or remove…")
-        bookmarkButton.toolTip = tr("仅用菜单跳转。锁定窗口或固定其他应用时暂停。", "Open from the menu only. Unavailable with a window lock or a different fixed target.")
         pin.title = owner.needsLock ? tr("解除窗口锁定", "Unlock window") : tr("锁定刚才的窗口", "Lock previous window")
         pin.isEnabled = owner.needsLock || (originalWindow != nil && owner.route(for: originalAppID) != .disabled &&
                         (owner.fixedID == nil || originalAppID == owner.fixedID))
@@ -502,6 +528,11 @@ final class Preferences: NSPanel, NSWindowDelegate {
             targetHint.stringValue = tr("仅控制已启用的前台应用。要锁定窗口，请从目标窗口打开设置。", "Only enabled apps respond. To lock a window, open settings from it.")
         }
         trial.state = owner.trial ? .on : .off
+    }
+
+    private func refreshRuleActions() {
+        bookmarkButton.title = owner.bookmark == nil ? tr("设置链接…", "Set link…") : tr("编辑或移除…", "Edit or remove…")
+        bookmarkButton.toolTip = tr("仅用菜单跳转。锁定窗口或固定其他应用时暂停。", "Open from the menu only. Unavailable with a window lock or a different fixed target.")
         exportButton.isEnabled = owner.defaults.dictionary(forKey: "appRules")?.isEmpty == false
         exportButton.toolTip = tr("仅导出“应用规则”页单独设置的规则，不含默认项。", "Only explicit rules in App rules are exported.")
     }
@@ -518,12 +549,14 @@ final class Preferences: NSPanel, NSWindowDelegate {
             view.frame.origin.y = y - view.frame.height / 2
         }
         timingHint.frame.origin.y = expanded ? 12 : 88
-        let bottom: CGFloat = expanded ? Grid.second.minY : policy != nil ? 76 : profile.supportsBookmark ? 48 : 88
+        let bottom: CGFloat
+        if policy != nil {
+            manualCard.hide()
+            bottom = expanded ? Grid.second.minY : 76
+        } else {
+            bottom = manualCard.render(profile, id: appID, name: application.title)
+        }
         finishCard?.frame = Grid.finishCard(bottom: bottom)
-        manualTitle.isHidden = policy != nil
-        manualHint.isHidden = policy != nil
-        manualTitle.stringValue = profile.finishLabel
-        manualHint.stringValue = policy == nil ? profile.manualHint : ""
         submit.isEnabled = policy != nil
         submit.state = policy?.enabled == true ? .on : .off
         busy.isEnabled = policy?.enabled == true && !owner.trial
@@ -563,7 +596,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
             case .alertThirdButtonReturn: owner.defaults.removeObject(forKey: "codexBookmark")
             default: return
             }
-            refreshActions()
+            refreshRuleActions()
             return
         }
     }
@@ -696,20 +729,28 @@ final class Preferences: NSPanel, NSWindowDelegate {
         overview.finishButton.setAccessibilityLabel(ruleHint)
     }
 
+    private func refreshDevices() {
+        let inputGranted = USBReceiver.hasPermission
+        test.title = owner.testing ? tr("结束测试", "End test") : tr("测试 DJI 按键", "Test DJI button")
+        if !owner.testing && !inputGranted {
+            test.title = tr("授权后测试…", "Grant access…")
+        }
+        let access = AXIsProcessTrusted() ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
+        let input = inputGranted ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
+        details.stringValue = tr("辅助功能 \(access)    ·    输入监控 \(input)（仅 DJI）", "Accessibility: \(access)  ·  Input Monitoring: \(input)")
+        details.toolTip = inputGranted ? owner.status : tr("若开关已开但仍未授权，请在输入监控中移除旧的 MicRelay，重新添加当前应用后重开。", "If already enabled, remove the old MicRelay entry from Input Monitoring, add this copy and reopen it.")
+        refreshInputDevice()
+        cues.state = owner.soundEnabled ? .on : .off
+        receiver.selectItem(at: ReceiverProfile.supported.firstIndex { $0 == ReceiverProfile.configured(owner.defaults) } ?? -1)
+    }
+
     func refresh() {
         refreshSummary()
         dji.state = owner.enabled ? .on : .off
         floating.state = owner.panelShown ? .on : .off
-        test.title = owner.testing ? tr("结束测试", "End test") : tr("测试 DJI 按键", "Test DJI button")
-        if !owner.testing && !USBReceiver.hasPermission {
-            test.title = tr("授权后测试…", "Grant access…")
-        }
         test.isEnabled = owner.active
         dji.isEnabled = owner.active
-        let access = AXIsProcessTrusted() ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
-        let input = USBReceiver.hasPermission ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
-        details.stringValue = tr("辅助功能 \(access)    ·    输入监控 \(input)（仅 DJI）", "Accessibility: \(access)  ·  Input Monitoring: \(input)")
-        details.toolTip = USBReceiver.hasPermission ? owner.status : tr("若开关已开但仍未授权，请在输入监控中移除旧的 MicRelay，重新添加当前应用后重开。", "If already enabled, remove the old MicRelay entry from Input Monitoring, add this copy and reopen it.")
+        if sidebar.selection == .actions { refreshDevices() }
         route.selectItem(at: owner.scoped ? 2 : (owner.systemOnly ? 1 : 0))
         rule.isEnabled = appID != nil
         application.toolTip = appID
@@ -732,7 +773,8 @@ final class Preferences: NSPanel, NSWindowDelegate {
             ? tr("仅 Codex 默认原生方式可自动发送。按钮启动模式仍使用 Esc 停止，手动发送。", "Only default native Codex supports auto-send. Button mode uses Esc to stop and keeps the draft.")
             : tr("手动发送。按钮模式需在输入框旁识别到唯一的开始或停止听写按钮。", "Send manually. Button mode requires a unique Start or Stop dictation control beside the editor.")
         refreshProfile()
-        refreshActions()
+        refreshRuleActions()
+        if sidebar.selection == .actions { refreshActions() }
         record.isEnabled = owner.active && !owner.testing
         let appKey = appID.flatMap(owner.appShortcut)
         appRecord.isEnabled = record.isEnabled && appID != nil && (owner.route(for: appID) != .disabled || appKey != nil)
@@ -742,8 +784,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         }
         fn.isEnabled = owner.active
         fn.state = owner.fnEnabled ? .on : .off
-        refreshInputDevice()
-        cues.state = owner.soundEnabled ? .on : .off
+        guard sidebar.selection == .general else { return }
         if !recordingKey {
             let saved = Shortcut(owner.defaults)
             record.title = saved?.title ?? tr("设置快捷键…", "Set shortcut…")
@@ -766,7 +807,6 @@ final class Preferences: NSPanel, NSWindowDelegate {
         let status = SMAppService.mainApp.status
         login.state = status == .enabled ? .on : .off
         approve.isHidden = status != .requiresApproval
-        receiver.selectItem(at: ReceiverProfile.supported.firstIndex { $0 == ReceiverProfile.configured(owner.defaults) } ?? -1)
     }
 
     @objc func beginAppRecording() {
@@ -841,7 +881,10 @@ final class Preferences: NSPanel, NSWindowDelegate {
     @objc func changeApplication() { recordingKey = false; refresh() }
     @objc func changeRule() {
         guard let appID, rules.indices.contains(rule.indexOfSelectedItem) else { return }
-        let selected = rules[rule.indexOfSelectedItem]
+        applyRule(rules[rule.indexOfSelectedItem], for: appID)
+    }
+
+    private func applyRule(_ selected: AppRule, for appID: String) {
         let stored = owner.defaults.dictionary(forKey: "appRules") ?? [:]
         if selected != .inherit && stored[appID] == nil && stored.count >= RuleFile.maxRules {
             refresh()
@@ -867,8 +910,11 @@ final class Preferences: NSPanel, NSWindowDelegate {
         refresh()
         if recordInstead { beginRecording() }
     }
+    private var lensAppearance: NSAppearance.Name?
     private func refreshLensPreview() {
         let appearance = lensPreview.effectiveAppearance
+        guard lensPreview.image == nil || lensAppearance != appearance.name else { return }
+        lensAppearance = appearance.name
         lensPreview.image = NSImage(size: NSSize(width: 44, height: 44), flipped: false) { _ in
             appearance.performAsCurrentDrawingAppearance {
                 MicMark.drawControl(ready: true)
@@ -896,6 +942,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
     @objc func changeLogin() { owner.login(); refresh() }
     func refreshInputDevice() {
+        guard sidebar.selection == .actions else { return }
         device.stringValue = tr("系统默认输入 · ", "Default input · ") + InputDevice.name
         device.toolTip = device.stringValue
     }

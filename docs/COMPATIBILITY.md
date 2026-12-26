@@ -84,3 +84,25 @@ python3 -B Tools/windows_probe.py --self-test
 以 Build 33 的两种来源、两种提交场景作为回归基线。Build 34 的原生 arm64 与 Rosetta x86_64 检查仅覆盖模拟控件和隔离子进程。真人听写、实体 Intel 设备、最低系统版本和 Windows 实机仍需独立验证。见[验收方法](WORKFLOWS.md)。
 
 Build 33 is the four-run live baseline. Build 34 uses isolated controls and child processes on arm64 and x86_64 under Rosetta. Physical triggers, real delivery, an Intel Mac, the minimum OS and Windows hardware need separate checks. [Verification steps](WORKFLOWS.md).
+
+## Build 35
+
+**0.9.7 Beta · 本地候选 / Local candidate**　“添加应用”只在点开时按已知标识向 macOS 查找应用。目录有 30 项，不写入应用清单。选择条目不会启动应用或更改规则。已启用的全局范围和已有规则仍然生效。下表是建议路径，不能视为逐款真人验收。
+
+The 30 entries are discovery hints. The lookup runs locally when Add app opens. Selecting an entry does not launch it or write preferences. Existing rules and global scope still apply. The following routes are recommendations, not per-app certification.
+
+| 应用 / Apps | 推荐路径 / Recommended path | 边界 / Limits |
+| --- | --- | --- |
+| Codex | 原生默认 / Default native | 本机明确启用后才可提交，反向插队仍检查版本与键位。 Opt-in submission with existing checks. |
+| Antigravity | 实验原生或系统听写 / Experimental native or macOS | 仅手动发送。 Manual send only. |
+| ChatGPT、Gemini、Copilot、Claude、LM Studio、WorkBuddy AI | 系统听写 / macOS Dictation | 使用提示词输入框，不接管通话。 Use a prompt field, not a call. |
+| 备忘录、文本编辑、Word、WPS、Obsidian、Notion | 系统听写 / macOS Dictation | 先定位正文。 Focus the document. |
+| 微信、企业微信、飞书、钉钉、邮件、信息、Teams、Slack、Discord、Telegram、QQ | 系统听写 / macOS Dictation | 确认收件人，不代点发送。 Check recipients and send manually. |
+| Safari、Chrome、Edge、Firefox | 系统听写 / macOS Dictation | 不区分站点。 Applies across websites. |
+| VS Code、Cursor、OpenCode | 系统听写 / macOS Dictation | 仅普通编辑或对话输入区。避开内置终端。 Use text or chat fields. Avoid integrated terminals. |
+
+同名应用按标识区分。目录中的 ChatGPT 使用 `com.openai.chat`，原生 Codex 路径仅匹配 `com.openai.codex`。若后者在系统里也显示 ChatGPT，请核对应用下拉框的标识提示。普通应用的“识别听写按钮”仅供明确的开始和停止听写控件使用。配置文件不能授权原生快捷键或自动发送。
+
+Names may overlap. Check the identifier in the app selector tooltip. ChatGPT uses `com.openai.chat` in the directory. Only `com.openai.codex` selects the Codex adapter. Generic button detection requires explicit dictation controls. Importing rules cannot grant native key dispatch or submission.
+
+系统听写依赖目标应用可编辑区域及系统支持。Apple 列出从“编辑”菜单启动听写的方式。[Apple 听写说明](https://support.apple.com/en-gb/guide/mac-help/mh40584/27/mac/27) Gemini 和 Copilot 也有各自的语音交互入口。目录中的系统听写规则不会启动这些语音会话。[Google Gemini Mac 帮助](https://support.google.com/gemini/answer/17011627?hl=en-8) · [Microsoft Copilot Voice](https://support.microsoft.com/en-us/microsoft-365-copilot/use-your-voice-to-chat-with-microsoft-365-copilot)

@@ -765,3 +765,41 @@ struct ReceiverProfile: Equatable {
         return supported.first { $0.id == id }
     }
 }
+
+/// Match only an explicit macOS dictation command under Edit. A generic
+/// microphone may start a call or send audio, so never infer a command from it.
+enum SystemDictationCommand: Equatable {
+    case start, stop
+
+    static let editMenus: Set<String> = ["Edit", "编辑", "編輯"]
+
+    init?(_ title: String) {
+        var label = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if label.hasSuffix("…") { label.removeLast() }
+        else if label.hasSuffix("...") { label.removeLast(3) }
+        switch label.trimmingCharacters(in: .whitespaces) {
+        case "Start Dictation", "开始听写", "開始聽寫": self = .start
+        case "Stop Dictation", "停止听写", "停止聽寫": self = .stop
+        default: return nil
+        }
+    }
+
+    enum Selection: Equatable {
+        case missing, blocked
+        case item(Int, SystemDictationCommand)
+    }
+    static func select(titles: [String], startOnly: Bool) -> Selection {
+        var selection = Selection.missing
+        for (index, label) in titles.enumerated() {
+            guard let action = SystemDictationCommand(label) else { continue }
+            guard selection == .missing, !startOnly || action == .start else { return .blocked }
+            selection = .item(index, action)
+        }
+        return selection
+    }
+
+    var message: String {
+        self == .start ? tr("已请求听写 · 手动发送", "Start requested · Manual send")
+            : tr("已请求停止 · 手动发送", "Stop requested · Manual send")
+    }
+}
