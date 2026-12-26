@@ -9,6 +9,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         super.init()
     }
     var permissionWatch: Timer?
+    var feedback: Timer?
     let voice = Dictation()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
@@ -38,9 +39,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        item.button?.performClick(nil)
+        return true
+    }
+
     @objc func reset() { voice.reset() }
     func applicationWillTerminate(_ notification: Notification) { receiver.stop() }
     func show(_ text: String) {
+        feedback?.invalidate()
         status = text
         let symbol = testing ? "waveform" : (listening ? "mic.fill" : "mic.slash")
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "MicRelay")
@@ -55,7 +62,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             taps += 1
             show("收到短按 \(taps) 次 · 未触发听写")
         } else if enabled {
-            show(voice.trigger(systemOnly: systemOnly, autoSend: auto))
+            let result = voice.trigger(systemOnly: systemOnly, autoSend: auto)
+            show(result)
+            // Indicate receipt in the status bar without activating a window.
+            item.button?.title = result.hasPrefix("已") ? " ✓" : " !"
+            feedback = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.item.button?.title = "" }
+            }
         }
     }
 
@@ -145,7 +158,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !auto {
             let alert = NSAlert()
             alert.messageText = "允许第二次短按提交 Codex 对话？"
-            alert.informativeText = "将记住选择。仅在同一输入框找到听写提交按钮时执行，已有草稿也可能一并提交。无法确认时只切换听写。"
+            alert.informativeText = "将记住选择。在空白输入框开始、同一输入框结束，才尝试提交。检测到草稿时改为手动发送。听写期间添加的内容也可能一并提交。"
             alert.addButton(withTitle: "允许并记住")
             alert.addButton(withTitle: "取消")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -167,7 +180,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = """
         首次启用请允许输入监控和辅助功能，按系统提示重开或选择授权并重新检查。测试模式只计数。
 
-        先点入输入框。短按一次开始，再按结束。Codex 使用 ⌘⇧D，其他应用使用系统听写，请在键盘设置启用听写并设为连按两次 Fn。
+        在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 使用 ⌘⇧D，其他应用使用系统听写，请在键盘设置启用听写并设为连按两次 Fn。
 
         关闭或退出会释放接收器。已开始的听写请在原应用中结束。登录启动和提交选项分别保存。
         """

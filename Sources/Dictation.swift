@@ -33,34 +33,80 @@ struct Focus: Equatable {
         a.pid == b.pid && CFEqual(a.window, b.window) && CFEqual(a.editor, b.editor)
     }
 
-    // Limit the lookup to a nearby composer group. Never press a generic Send button.
-    func submit(age: Double) -> Bool {
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.65
-        var group = editor
-        for _ in 0..<6 {
-            guard let parent = element(group, kAXParentAttribute),
-                  !CFEqual(parent, window), attr(parent, kAXRoleAttribute) as? String != "AXWebArea"
-            else { return false }
-            group = parent
-            var queue = children(group)
-            var matches = [AXUIElement]()
-            while let node = queue.popLast() {
-                guard ProcessInfo.processInfo.systemUptime < deadline, queue.count < 100 else { return false }
-                if attr(node, kAXRoleAttribute) as? String == "AXButton" {
-                    if [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: {
-                        Submit.labels.contains(attr(node, $0) as? String ?? "")
-                    }), attr(node, kAXEnabledAttribute) as? Bool == true { matches.append(node) }
-                } else if !CFEqual(node, editor) {
-                    queue += children(node)
+    private var controls: [String] {
+        guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
+              let parent = element(editor, kAXParentAttribute) else { return [] }
+        return children(parent).compactMap {
+            guard attr($0, kAXRoleAttribute) as? String == "AXButton" else { return nil }
+            return attr($0, kAXDescriptionAttribute) as? String
+        }
+    }
+
+    var hasDictate: Bool {
+        controls.contains(where: ["听写", "Dictate", "聽寫"].contains)
+    }
+
+    var canArm: Bool {
+        ComposerPolicy.canArm(count: attr(editor, kAXNumberOfCharactersAttribute) as? Int, controls: controls)
+    }
+
+    // Electron can leave focus on the web area while a response streams.
+    // Only recover from page focus, never from another editor, sheet or window.
+    func composer() -> Focus? {
+        if hasDictate || dictationSend() != nil { return self }
+        guard ComposerPolicy.canRecover(role: attr(editor, kAXRoleAttribute) as? String ?? "")
+        else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.9
+        var todo = [window]
+        var match: Focus?
+        while let node = todo.popLast() {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            let role = attr(node, kAXRoleAttribute) as? String
+            if role == "AXSheet" || role == "AXDialog" { return nil }
+            if role == "AXTextArea" {
+                let candidate = Focus(pid: pid, window: window, editor: node)
+                if candidate.hasDictate || candidate.dictationSend() != nil {
+                    guard match == nil else { return nil }
+                    match = candidate
                 }
-            }
-            if !matches.isEmpty {
-                guard Submit.allowed(enabled: true, sameFocus: self == Focus.current(),
-                                     age: age, matches: matches.count) else { return false }
-                return AXUIElementPerformAction(matches[0], kAXPressAction as CFString) == .success
+            } else if role != "AXStaticText" && role != "AXButton" && role != "AXImage" {
+                todo += children(node)
             }
         }
-        return false
+        guard let match, let current = Focus.current(), current == self || current == match else { return nil }
+        return match
+    }
+
+    func restoreFocus() -> Bool {
+        if Focus.current() == self { return true }
+        guard let current = Focus.current(), current.pid == pid, CFEqual(current.window, window),
+              ComposerPolicy.canRecover(role: attr(current.editor, kAXRoleAttribute) as? String ?? ""),
+              AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+        else { return false }
+        return Focus.current() == self
+    }
+
+    // Match only the immediate sibling toolbar of this focused composer.
+    func dictationSend() -> AXUIElement? {
+        guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
+              let parent = element(editor, kAXParentAttribute) else { return nil }
+        let row = children(parent)
+        guard row.count == 2, CFEqual(row[0], editor),
+              attr(row[1], kAXRoleAttribute) as? String == "AXGroup" else { return nil }
+        let nodes = children(row[1])
+        let roles = nodes.map { attr($0, kAXRoleAttribute) as? String ?? "" }
+        let labels = nodes.map { attr($0, kAXDescriptionAttribute) as? String ?? "" }
+        guard let index = ComposerPolicy.sendIndex(roles: roles, labels: labels) else { return nil }
+        return nodes[index]
+    }
+
+    func submit(age: Double) -> Bool {
+        guard let send = dictationSend(),
+              Submit.allowed(enabled: true, sameFocus: self == Focus.current(), age: age, matches: 1),
+              attr(send, kAXEnabledAttribute) as? Bool == true,
+              let confirmed = dictationSend(), CFEqual(send, confirmed), Focus.current() == self
+        else { return false }
+        return AXUIElementPerformAction(send, kAXPressAction as CFString) == .success
     }
 }
 
@@ -82,14 +128,22 @@ final class Dictation {
             reset()
             return systemDictation(focus)
         case .codex:
-            let now = ProcessInfo.processInfo.systemUptime
-            if let old = pending {
+            guard let focus = focus.composer(), focus.restoreFocus() else {
                 reset()
-                if autoSend && old.focus == focus && focus.submit(age: now - old.start) {
+                return "未找到唯一的 Codex 输入框，请点入后再试"
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            let starting = focus.hasDictate
+            let old = pending
+            reset()
+            if starting {
+                // Manual cancel or an application timeout can end dictation between presses.
+                if autoSend && focus.canArm { pending = (focus, now) }
+            } else if let old {
+                guard old.focus == focus else { return "输入框已变化，已取消提交" }
+                if autoSend && focus.submit(age: now - old.start) {
                     return "已请求 Codex 完成听写并提交"
                 }
-            } else if autoSend {
-                pending = (focus, now)
             }
             guard Focus.current() == focus,
                   let down = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true),
@@ -99,7 +153,8 @@ final class Dictation {
                 event.flags = [.maskCommand, .maskShift]
                 event.postToPid(pid)
             }
-            return "已请求切换 Codex 听写"
+            if !starting { return "已请求停止听写，未自动提交" }
+            return pending == nil ? "已请求听写 · 手动发送" : "已请求听写 · 再按提交"
         }
     }
 
