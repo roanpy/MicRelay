@@ -18,7 +18,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var transient: PanelState?
     var active: Bool { !defaults.bool(forKey: "paused") }
     var panelShown: Bool { !defaults.bool(forKey: "panelHidden") }
-    private var suspended = false
+    private(set) var suspended = false
     private var wakeTask: DispatchWorkItem?
     private var menuApp: NSRunningApplication?
     private let router = TargetRouter()
@@ -44,7 +44,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configure()
     }
     var configuredIDs: [String] {
-        (defaults.dictionary(forKey: "appRules") ?? [:]).keys.sorted()
+        Set((defaults.dictionary(forKey: "appRules") ?? [:]).keys).union(appShortcuts.keys).sorted()
     }
 
     func rule(for id: String?) -> AppRule {
@@ -89,26 +89,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let shortcut = GlobalShortcut()
     private var sessionTrigger: Trigger?
 
-    func setShortcut(_ key: Shortcut?) -> Bool {
-        if let key {
-            guard active, shortcut.replace(key) else { return false }
-            defaults.set([Int(key.code), Int(key.flags.rawValue)], forKey: "shortcut")
-            if !active || suspended || testing || !inScope { shortcut.stop() }
-        } else {
-            shortcut.stop()
-            defaults.removeObject(forKey: "shortcut")
-        }
-        reset()
-        return true
+    private var effectiveShortcut: Shortcut? {
+        triggerShortcut(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
-
     func syncKeyboard() {
         fn.stop()
         guard active && !suspended && !testing && inScope else { shortcut.stop(); return }
         shortcut.action = { [weak self] in self?.press(.shortcut) }
-        if let key = Shortcut(defaults), !shortcut.replace(key) {
-            shortcut.stop()
-        }
+        if let key = effectiveShortcut {
+            if !shortcut.replace(key) { shortcut.stop() }
+        } else { shortcut.stop() }
         if fnEnabled && AXIsProcessTrusted() {
             fn.start { [weak self] in self?.press(.fn) }
         }
@@ -198,7 +188,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 show(tr("应用切换，请检查原窗口", "Check original window"))
             }
         }
-        if !changedScope && (fnEnabled || Shortcut(defaults) != nil) { syncKeyboard() }
+        if !changedScope { syncKeyboard() }
     }
 
     @objc func sleepNow() {
@@ -223,12 +213,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings()
     }
 
+    private func beginMenu() {
+        menuApp = NSWorkspace.shared.frontmostApplication
+        menuOpen = true
+        allowNavigation = !voice.observing && !router.recalling
+        reset()
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
-        if !menuOpen {
-            menuApp = NSWorkspace.shared.frontmostApplication
-            menuOpen = true
-            reset()
-        }
+        if !menuOpen { beginMenu() }
     }
 
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }
@@ -333,9 +326,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openMenu(atPointer: Bool = false) {
         guard !menuOpen, let button = item.button else { return }
-        menuApp = NSWorkspace.shared.frontmostApplication
-        menuOpen = true
-        reset()
+        beginMenu()
         button.highlight(true)
         defer { button.highlight(false); menuOpen = false }
         if atPointer || button.window?.screen == nil {
@@ -508,6 +499,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 reset()
                 return
             }
+            if source == .shortcut && shortcut.current != triggerShortcut(front: app.bundleIdentifier) {
+                syncKeyboard()
+                return
+            }
             if source == .receiver && !USBReceiver.hasPermission {
                 configure()
                 return
@@ -645,7 +640,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard enabled || testing else {
-            if Shortcut(defaults) != nil && shortcut.current == nil && !suspended {
+            if effectiveShortcut != nil && shortcut.current == nil && !suspended {
                 show(tr("快捷键冲突，请重新设置", "Shortcut unavailable"))
             } else {
                 show(tr("就绪", "Ready"))
@@ -737,9 +732,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return row
     }
 
+    private let quickActions = QuickActions()
+    private var allowNavigation = true
+    var allowsQuickActions: Bool {
+        active && !suspended && !testing && !voice.observing && !router.recalling && NSApp.modalWindow == nil
+    }
+
     private var menuWindow: WindowLock?
     private var menuHost: NativeApp? {
-        guard active, !testing, !suspended, !voice.observing, !router.recalling,
+        guard allowsQuickActions, allowNavigation,
               let app = menuApp, app.isActive, AXIsProcessTrusted(),
               fixedID == nil || app.bundleIdentifier == fixedID,
               let host = route(for: app.bundleIdentifier).native, NativeApp.presets.contains(host) else { return nil }
@@ -780,6 +781,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if (enabled || testing || fnEnabled) && (!AXIsProcessTrusted() || ((enabled || testing) && !USBReceiver.hasPermission)) {
             add(tr("在访达中定位本应用", "Reveal MicRelay in Finder"), "folder", #selector(revealApp))
         }
+        quickActions.populate(menu, owner: self, allowNavigation: allowNavigation)
         menuWindow = nil
         if let host = menuHost, let snapshot = WindowLock.capture(menuApp),
            !needsLock || windowLock?.matches(Focus.current()) == true {
@@ -1030,6 +1032,7 @@ MainActor.assumeIsolated {
     precondition(Shortcut(prefs) == nil)
     precondition(!first.enabled && first.shortcut.current == nil)
     precondition(!settings.busy.isEnabled && first.busyMode == .manual)
+    testQuickActions()
     precondition(settings.submit.isEnabled && settings.submit.state == .off)
     precondition(settings.fn.state == .off && settings.rule.isEnabled == false)
     for app in NativeApp.presets {
@@ -1366,10 +1369,15 @@ MainActor.assumeIsolated {
     next.setRule(.inherit, for: "example.test")
     precondition(first.route(for: "example.test") == .disabled)
     next.sleepNow()
-    precondition(!next.listening && !next.testing)
+    precondition(next.suspended && !next.listening && !next.testing)
     next.wake()
-    RunLoop.current.run(until: Date().addingTimeInterval(1))
-    precondition(!next.listening && next.status.hasPrefix(tr("就绪", "Ready")))
+    // Wait for the scheduled wake callback, not one run-loop iteration.
+    // On a busy desktop the main queue can still be pending after 1 s.
+    let wakeDeadline = ProcessInfo.processInfo.systemUptime + 5
+    while next.suspended && ProcessInfo.processInfo.systemUptime < wakeDeadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    precondition(!next.suspended && !next.listening && next.status.hasPrefix(tr("就绪", "Ready")))
     precondition(!TriggerResult.rejected("OK").accepted && TriggerResult.requested("OK").accepted)
     precondition(next.voice.trigger(target: getpid(), route: .disabled, autoSend: true).accepted == false)
     precondition(!next.voice.observing)

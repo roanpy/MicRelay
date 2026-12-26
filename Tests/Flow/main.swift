@@ -86,6 +86,9 @@ if CommandLine.arguments.contains("--fixture") {
             buttons(["Dictate"])
         }
         func key(_ event: NSEvent) -> NSEvent? {
+            // A nonactivating panel may still receive unrelated events.
+            // Only the parent test process is permitted to drive this editor.
+            guard event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getppid()) else { return nil }
             switch event.keyCode {
             case 2 where mode != "codexButton" && event.modifierFlags.contains([.command,.shift]): start()
             case 46 where event.modifierFlags.contains(.control) && mode == "ag":
@@ -144,12 +147,21 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     }
     defer { fixtureProcess = nil; if child.isRunning { child.terminate() } }
     let voice = Dictation()
+    // The child can expose its controls before AppKit publishes the initial
+    // accessibility text metrics. Require consecutive observations of the
+    // fixture's known one-character baseline, including the draft scenarios.
+    var previous: Focus?
+    var stable: Focus?
     for _ in 0..<25 {
         Thread.sleep(forTimeInterval: 0.08)
-        if ready(Focus.current()) { break }
+        guard let current = Focus.current(), current.pid == child.processIdentifier,
+              ready(current), current.characterCount == 1 else { previous = nil; continue }
+        if previous == current { stable = current; break }
+        previous = current
     }
-    guard let focus = Focus.current(), focus.pid == child.processIdentifier, ready(focus) else {
-        print(name, "fixture unavailable")
+    guard let focus = stable, Focus.current() == focus else {
+        let current = Focus.current()
+        print(name, "fixture unavailable", "controls", ready(current), "length", current?.characterCount as Any)
         return false
     }
     if name == "windows" || name == "single" {
@@ -182,6 +194,13 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     guard first.accepted, active != nil else {
         print(name, "start failed", first.message, focus.plainWindow, focus.recordingToolbar)
         return false
+    }
+    if name == "send" {
+        // A fresh recall cannot take over another recording or stop it.
+        let other = Dictation()
+        let takeover = other.trigger(target: focus.pid, route: .codex, autoSend: true,
+                                     source: .fn, expected: focus, startOnly: true)
+        guard !takeover.accepted, !other.observing else { return false }
     }
     let stop = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger)
     guard stop.accepted, voice.stopping else { print(name, "stop failed", stop.message); return false }

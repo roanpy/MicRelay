@@ -1,6 +1,15 @@
 import Foundation
 var count = 0
 var reads = 0
+let chatID = "12345678-abcd-4abc-b123-0123456789ab"
+let chatURL = "codex://threads/" + chatID
+check(CodexBookmark(chatID.uppercased())?.url.absoluteString == chatURL)
+check(CodexBookmark(" \n" + chatURL + " ")?.id == chatID)
+for invalid in ["", "codex://threads/new", "codex://new", "https://threads/" + chatID,
+                chatURL + "?q=test", chatURL + "#test", chatURL + "/more", chatID + "\u{0}",
+                "codex://threads/%2F" + chatID, chatURL + "?hostId=test", chatID + chatID] {
+    check(CodexBookmark(invalid) == nil)
+}
 for role: String? in [nil, "AXWindow", "AXDialog", "AXSheet"] {
     for subrole: String? in [nil,"AXStandardWindow","AXDialog","AXSystemDialog","AXFloatingWindow"] {
         for modal: Bool? in [true,false,nil] {
@@ -514,6 +523,8 @@ for timing in [Delivery.confirm, .five, .ten] {
         check(accepted.sample(now: 100.5, count: 4, action: action, sameButton: true, modifiersClear: true) == (timing == .confirm ? .send : .wait))
     }
 }
+let systemExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/system.json")))
+check(systemExample.rules == ["com.apple.Notes":"system", "com.apple.TextEdit":"system"])
 let manualExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/manual.json")))
 check(manualExample.rules[NativeApp.codex.rawValue] == AppRule.nativeButton.rawValue)
 check(manualExample.rules[NativeApp.antigravity.rawValue] == AppRule.antigravity.rawValue)
@@ -542,9 +553,20 @@ func checkRuleMerge() {
     defer { suite.removePersistentDomain(forName: id) }
     suite.set(["org.other":"disabled"], forKey: "appRules")
     suite.set("org.pinned", forKey: "fixedApp")
+    let localKeys = [codexID: [1, 786432]]
+    suite.set(localKeys, forKey: "appShortcuts")
+    let bookmark = UUID().uuidString
+    suite.set(bookmark, forKey: "codexBookmark")
+    suite.set(BusyMode.steer.rawValue, forKey: "busyMode")
+    systemExample.apply(to: suite)
+    check(suite.dictionary(forKey: "appRules")?[codexID] == nil)
+    check(suite.dictionary(forKey: "appRules")?["com.apple.Notes"] as? String == "system")
     for toggle in [true,false] {
         suite.set(toggle, forKey: "submit")
         imported.apply(to: suite)
+        check(suite.dictionary(forKey: "appShortcuts") as? [String:[Int]] == localKeys)
+        check(suite.string(forKey: "codexBookmark") == bookmark)
+        check(suite.integer(forKey: "busyMode") == BusyMode.steer.rawValue)
         check(suite.bool(forKey: "submit") == toggle && suite.string(forKey: "fixedApp") == "org.pinned")
         check(suite.dictionary(forKey: "appRules")?["org.other"] as? String == "disabled")
         check(suite.dictionary(forKey: "appRules")?["org.example.App"] as? String == "buttons")

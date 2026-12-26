@@ -185,6 +185,20 @@ enum Submit {
 }
 
 // Never press a Queue button to steer. Alternate submission is a distinct keyboard route.
+// A local bookmark is data, never an arbitrary URL, command or prompt.
+struct CodexBookmark: Equatable {
+    let id: String
+    private static let prefix = "codex://threads/"
+    var url: URL { URL(string: Self.prefix + id)! }
+    init?(_ value: String) {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = text.hasPrefix(Self.prefix) ? String(text.dropFirst(Self.prefix.count)) : text
+        guard raw.utf8.count == 36, let uuid = UUID(uuidString: raw),
+              uuid.uuidString.lowercased() == raw.lowercased() else { return nil }
+        id = uuid.uuidString.lowercased()
+    }
+}
+
 enum BusyMode: Int, CaseIterable {
     case manual, queue, steer
     var title: String {
@@ -229,10 +243,11 @@ enum ComposerAction: Equatable {
 
 // Default to manual unless a single structural newline was positively identified.
 enum ManualReason: Equatable {
-    case disabled, editor, unknownCount, blankLine, draft, controls, toolbar, noSession, interaction, editing, attachment
+    case disabled, recovered, editor, unknownCount, blankLine, draft, controls, toolbar, noSession, interaction, editing, attachment
     var message: String {
         switch self {
         case .disabled: return tr("自动提交已关闭", "Auto-send off")
+        case .recovered: return tr("已恢复焦点，请手动发送", "Refocused · Send manually")
         case .editor: return tr("输入框不可编辑", "Read-only editor")
         case .unknownCount: return tr("无法确认空输入框", "Empty state unknown")
         case .blankLine: return tr("空行或单字草稿", "Line or draft")

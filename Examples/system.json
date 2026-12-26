@@ -1,0 +1,7 @@
+{
+  "format": "MicRelay/1",
+  "rules": {
+    "com.apple.Notes": "system",
+    "com.apple.TextEdit": "system"
+  }
+}

@@ -1,4 +1,4 @@
-MicRelay 0.9.4 Beta · Build 28  ·  macOS 14+  ·  Apple Silicon / Intel
+MicRelay 0.9.4 Beta · Build 29  ·  macOS 14+  ·  Apple Silicon / Intel
 
 这是独立测试版，与旧版共用设置。请先备份，不要同时运行。
 Beta build. Shares preferences with earlier releases. Back up before switching.

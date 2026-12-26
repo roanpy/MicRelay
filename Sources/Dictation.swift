@@ -767,7 +767,12 @@ final class Dictation {
             return controlDictation(focus, in: profile, viaButton: viaButton)
         case .codex:
             let origin = targetFocus
-            let candidate = observed == nil && !startOnly ? origin.composer() : origin
+            // Recall may land on the page instead of the editor. Recover only
+            // a unique idle composer in the same window on a start-only request.
+            let candidate = observed == nil ? origin.composer() : origin
+            if startOnly && (observed != nil || candidate?.stopped != true) {
+                return .rejected(tr("请确认对话和听写状态", "Check chat and dictation"))
+            }
             guard let focus = candidate, focus.composerTextArea,
                   (observed == nil ? focus.restoreFocus(from: origin) : Focus.current() == focus) else {
                 reset()
@@ -810,7 +815,9 @@ final class Dictation {
                 enabled: attr(button, kAXEnabledAttribute) as? Bool == true,
                 sameFocus: Focus.current() == focus, stopping: focus.stopControl() != nil)
             let baseline = Self.input
-            let reason = focus.startReason(enabled: autoSend && !viaButton)
+            // A recalled page does not prove this editor was previously selected.
+            let recoveredOnRecall = startOnly && origin != focus
+            let reason = recoveredOnRecall ? ManualReason.recovered : focus.startReason(enabled: autoSend && !viaButton)
             switch method {
             case .shortcut:
                 guard let keys = DictationKey.events(), let current = focus.dictationButton(labels: labels),

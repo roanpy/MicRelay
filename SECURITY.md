@@ -4,6 +4,7 @@
 
 ## 权限和数据
 
+- “常用对话”只在本机偏好中保存用户填写的 Codex 对话 UUID。菜单跳转会将该 ID 交给 Codex。需要清除时，在“操作 → Codex 常用对话 → 编辑或移除”选择“移除”。此 ID 和应用快捷键均不写入规则文件。
 - 固定目标后，其他应用在前台时也会响应已启用的触发方式。锁定只保留当前运行期间的窗口引用，关闭或重启后需重新锁定。无法校验同一窗口内的具体会话。
 - 规则文件含应用标识和模式，仅在手动导出时写入所选位置。合并前请核对更改。规则不包含提交授权、按键脚本、设备或窗口信息。临时启停测试在退出后恢复原有发送偏好。
 - 默认关闭按键接管和自动提交。仅在测试或启用时请求输入监控，用于匹配选定 DJI USB 接收器的消费控制接口。测试只计数。
@@ -22,6 +23,7 @@
 
 ## Permissions and data
 
+- Saved chat stores the supplied UUID in local preferences and passes that ID to Codex only when you open it from the menu. Clear it via Actions → Saved Codex chat → Edit or remove → Remove. Neither this ID nor app shortcuts are included in exported rules.
 - A fixed target keeps enabled triggers active across apps. Window references live in memory. Re-lock after a relaunch. A window can contain different conversations.
 - Explicit exports contain app identifiers and modes. Review before merging or sharing. Files cannot authorize submission, run scripts or bind hardware or windows. The temporary no-send test ends on quit.
 - Receiver control and automatic submission default to off. Testing or enabling control requests Input Monitoring for the selected DJI USB consumer controls. Test mode only counts presses.

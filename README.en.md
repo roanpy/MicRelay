@@ -1,11 +1,22 @@
 <p align="center"><img src="docs/icon.png" width="88" alt="Wireless clip-on microphone with furry windscreen"></p>
 <h1 align="center">MicRelay · Dictation remote for Mac</h1>
 <p align="center"><strong>Tap once to dictate. Tap again to finish.</strong></p>
-<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/roanpy/MicRelay/releases/tag/v0.9.4-beta.28">Download 0.9.4 Beta 28 &amp; checksum</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT</a></p>
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/roanpy/MicRelay/releases/tag/v0.9.4-beta.29">Download 0.9.4 Beta 29 &amp; checksum</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT</a></p>
 
 <p align="center">macOS 14+　·　Apple Silicon &amp; Intel　·　English &amp; Simplified Chinese</p>
 
-**0.9.4 Beta · Build 28** is a prerelease. [1.3.1 remains available](https://github.com/roanpy/MicRelay/releases/tag/v1.3.1). This build is not notarized by Apple. Quit and back up the previous copy first. Settings carry over and permissions may need renewal.
+**0.9.4 Beta · Build 29** is a prerelease. [1.3.1 remains available](https://github.com/roanpy/MicRelay/releases/tag/v1.3.1). This build is not notarized by Apple. Quit and back up the previous copy first. Settings carry over and permissions may need renewal.
+
+## Choose the app and action
+
+| Goal | Setting |
+| --- | --- |
+| Send only while Codex is idle | Enable Codex auto-send in General. Set the busy action to Manual |
+| Add guidance while Codex is working | Right-click the floating button before dictating and choose Steer. Existing drafts require manual submission |
+| Dictate in other apps | Advanced → Add app → macOS Dictation. Optionally set an App shortcut. Send manually |
+| Return to a conversation | Actions → Saved Codex chat. Save a local chat link, open it from the menu and verify the destination before dictating |
+
+Preview and merge the [system dictation example](Examples/system.json) under Actions → Import app rules. It sets Notes and TextEdit to system dictation while preserving existing Codex settings. Review both app rules before merging.
 
 ## Test the controls
 
@@ -85,6 +96,16 @@ Open **Settings → General → Global shortcut** and click **Set shortcut**. Pr
 
 Use the same trigger to start and finish. Changing triggers during a tracked Codex session cancels submission. DJI test mode suspends keyboard triggers. Turning off the DJI button does not disable keyboard or floating controls. Pause voice control or quit to stop all triggers.
 
+### Per-app controls
+
+<img src="docs/previews/busy-en.png" width="274" alt="Manual, Queue and Steer while Codex is busy">
+
+- **App shortcut** — Select and enable an app in **Settings → Advanced**, then record its trigger. Follow mode registers only the current app’s shortcut. A fixed target uses its own shortcut across apps. Delete restores inheritance. Remove rule also clears the override. Double Fn and single DJI taps still work.
+- **Codex busy** — With native Codex dictation and auto-send enabled, click the menu bar icon or right-click the floating button to select Manual, Queue or Steer for future dictation. This leaves idle sends and existing queued messages alone. Test mode hides the picker. Set it before dictation. Opening the menu cancels pending automatic submission.
+- **Saved Codex chat** — In **Settings → Actions**, enter a local chat UUID or `codex://threads/UUID`. Open it from the menu and check the chat before triggering dictation. Window locks, another fixed app or disabled native Codex routing hide this action. Select the chat manually if the link fails. App shortcuts and chat IDs stay local and are excluded from rule exports.
+
+Other apps support custom triggers with manual submission. If recalling Codex requires recovering an editor from page focus, that session also requires manual submission.
+
 ### Optional double Fn
 
 macOS keeps its native shortcut by default. To let MicRelay handle double Fn instead, check other apps for conflicting shortcuts first.
@@ -106,7 +127,7 @@ macOS 14+ only. The universal DMG contains arm64 and x86_64. Both test suites ra
 Download the DMG and matching .sha256 file into the same folder. Run the following command there and check for OK. Quit and back up any previous version. Open the image, drag MicRelay to Applications and eject the image.
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.4-beta-build28-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.4-beta-build29-universal.dmg.sha256
 ```
 
 ### Build from source
@@ -140,6 +161,8 @@ A brief ✓ indicates an action request. An ! means you should check the menu. V
 
 ## Dictation and submission
 
+The screenshots use sample preferences. Auto-send and busy actions apply only to default native Codex dictation. An app shortcut triggers MicRelay and cannot inject arbitrary keys into another app.
+
 <img src="docs/settings-en.png" width="332" alt="General settings">
 <img src="docs/previews/rules-en.png" width="426" alt="Example macOS Dictation rule for Writer">
 
@@ -163,7 +186,7 @@ Extra physical key presses or clicks during recording block auto-send. Check the
 
 **Reading the panel.** “Not sent” means a check blocked submission. “Steer requested” or “Send requested” means the action was issued. If you see “Check chat first”, verify the conversation before trying again. MicRelay never retries. During review, × cancels the pending submission.
 
-**Live coverage.** Build 27 on Codex desktop 26.1218.51550 passed one idle send and one steering test with each trigger, double Fn and the DJI button. Build 28 changes the interface and feedback after dispatch. [Verification scope](docs/COMPATIBILITY.md)
+**Live coverage.** On Codex desktop 26.1218.51550, Build 29 passed one start/stop-only, idle send and busy steering test per trigger (double Fn and single DJI taps). The conversation received each of the four messages once. The DJI button does not determine the audio input. Longer runs, additional apps and other versions need separate testing. [Verification scope](docs/COMPATIBILITY.md)
 
 For **Antigravity desktop**, choose **Settings → Advanced → Antigravity → Native (experimental)**. Use the same trigger twice in a chat input. A unique, enabled dictation control must be present. MicRelay targets Control-M to that process only if the control explicitly advertises it and a single ordinary Send action is nearby. Otherwise it invokes the recognized dictation control once. No fallback after dispatch. Check the original window if stop is unconfirmed. Send manually even if Codex submission is enabled. Live testing is pending. [App shortcuts](https://antigravity.google/docs/features/#voice-transcription)
 
@@ -186,7 +209,7 @@ The primary DJI USB ID is `2ca3:4011`. **DJI 4008 (experimental)** selects the e
 
 MicRelay does not capture audio, make background network requests, store conversations or use the clipboard. The receiving app or OS handles speech and may use online services. See [Security](SECURITY.md).
 
-[0.9.4 Beta 28 release notes and verification scope](RELEASE.md) · Run `./Tools/package.sh` from a clean checkout to build and check the universal DMG.
+[0.9.4 Beta 29 release notes and verification scope](RELEASE.md) · Run `./Tools/package.sh` from a clean checkout to build and check the universal DMG.
 
 Run `./build.sh test` for policy and isolated menu checks, then `./build.sh` to build and verify the app signature. Test unplugging, reconnecting, normal keyboard volume keys, disabling control, launch at login, permission revocation and focus changes on real hardware. Use an authorized test conversation for submission. Report device IDs, versions, steps and observed results without private data. See [contribution guidelines](AGENTS.md).
 

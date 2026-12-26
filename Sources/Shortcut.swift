@@ -20,7 +20,13 @@ struct Shortcut: Equatable {
     }
 
     init?(_ defaults: UserDefaults) {
-        guard let values = defaults.array(forKey: "shortcut") as? [Int], values.count == 2,
+        self.init(values: defaults.array(forKey: "shortcut"))
+    }
+
+    var stored: [Int] { [Int(code), Int(flags.rawValue)] }
+
+    init?(values: Any?) {
+        guard let values = values as? [Int], values.count == 2,
               let c = UInt16(exactly: values[0]), let f = UInt(exactly: values[1]) else { return nil }
         self.init(code: c, flags: .init(rawValue: f))
     }
@@ -129,5 +135,34 @@ enum InputDevice {
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr,
               let value else { return missing }
         return value.takeRetainedValue() as String
+    }
+}
+
+extension Controller {
+    var appShortcuts: [String: Any] { defaults.dictionary(forKey: "appShortcuts") ?? [:] }
+    func appShortcut(_ id: String) -> Shortcut? { Shortcut(values: appShortcuts[id]) }
+
+    // Exactly one trigger is registered. A malformed override must never
+    // silently arm a different combination in that application.
+    func triggerShortcut(front: String?) -> Shortcut? {
+        guard let id = fixedID ?? front, route(for: id) != .disabled else { return nil }
+        if let saved = appShortcuts[id] { return Shortcut(values: saved) }
+        return Shortcut(defaults)
+    }
+    func setShortcut(_ key: Shortcut?, for id: String? = nil) -> Bool {
+        if let id, !Route.configurable(id) || (key != nil && route(for: id) == .disabled) { return false }
+        if let key {
+            guard active, !testing, !suspended, shortcut.replace(key) else { return false }
+        }
+        if let id {
+            var keys = appShortcuts
+            keys[id] = key?.stored
+            defaults.set(keys, forKey: "appShortcuts")
+        } else {
+            defaults.set(key?.stored, forKey: "shortcut")
+        }
+        syncKeyboard()
+        reset()
+        return true
     }
 }

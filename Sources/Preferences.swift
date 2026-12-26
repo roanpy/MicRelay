@@ -37,6 +37,9 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private let advanced = NSView()
     private let details = NSTextField(labelWithString: "")
     let record = NSButton()
+    let appRecord = NSButton()
+    let bookmarkButton = NSButton()
+    private var recordingApp: String?
     private let device = NSTextField(labelWithString: "")
     private let note = NSTextField(labelWithString: "")
     private var recordingKey = false
@@ -171,16 +174,20 @@ final class Preferences: NSPanel, NSWindowDelegate {
         application.target = self
         application.action = #selector(changeApplication)
         application.setAccessibilityLabel(tr("应用", "App"))
-        application.frame = NSRect(x: 31, y: 267, width: 161, height: 26)
+        application.frame = NSRect(x: 31, y: 275, width: 161, height: 26)
         view.addSubview(application)
         rule.target = self
         rule.action = #selector(changeRule)
         rule.setAccessibilityLabel(tr("听写方式", "Dictation mode"))
-        rule.frame = NSRect(x: 199, y: 267, width: 194, height: 26)
+        rule.frame = NSRect(x: 199, y: 275, width: 194, height: 26)
         view.addSubview(rule)
-        row(tr("空闲时收起悬浮窗", "Collapse when idle"), automatic, 238, #selector(changePanelMode))
+        appRecord.bezelStyle = .rounded
+        appRecord.title = tr("跟随全局", "Use global")
+        appRecord.toolTip = tr("仅替换此应用的触发键。点按录入，删除键恢复全局。固定目标时在所有应用中使用目标的组合键。", "Overrides this app’s trigger. Click to record, Delete to inherit. A fixed target uses its shortcut across apps.")
+        row(tr("应用快捷键", "App shortcut"), appRecord, 255, #selector(beginAppRecording))
+        row(tr("空闲时收起悬浮窗", "Collapse when idle"), automatic, 222, #selector(changePanelMode))
         opacity.isContinuous = true
-        row(tr("浮窗不透明度", "Panel opacity"), opacity, 198, #selector(changeOpacity), opacityLabel)
+        row(tr("浮窗不透明度", "Panel opacity"), opacity, 190, #selector(changeOpacity), opacityLabel)
         opacity.toolTip = tr("只调整背景。系统开启降低透明度时保持不透明。", "Background only. Reduce Transparency keeps it opaque.")
         group(tr("设备与权限", "Devices and access"), 149, extra: 6)
         receiver.addItems(withTitles: ReceiverProfile.supported.map { $0.title })
@@ -208,8 +215,11 @@ final class Preferences: NSPanel, NSWindowDelegate {
         row(tr("目标应用", "Application"), targetPicker, 318, #selector(changeTarget))
         pin.bezelStyle = .rounded
         row(tr("窗口定位", "Window"), pin, 278, #selector(changePin))
-        targetHint.frame = NSRect(x: 34, y: 210, width: 359, height: 43)
-        targetHint.font = .systemFont(ofSize: 11.5)
+        bookmarkButton.bezelStyle = .rounded
+        bookmarkButton.title = tr("设置链接…", "Set link…")
+        row(tr("Codex 常用对话", "Saved Codex chat"), bookmarkButton, 244, #selector(editBookmark))
+        targetHint.frame = NSRect(x: 34, y: 204, width: 359, height: 26)
+        targetHint.font = .systemFont(ofSize: 10.5)
         targetHint.textColor = .secondaryLabelColor
         view.addSubview(targetHint)
 
@@ -293,6 +303,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
 
     @objc func removeRule() {
         guard let id = appID, owner.configuredIDs.contains(id) else { return }
+        if owner.appShortcuts[id] != nil { _ = owner.setShortcut(nil, for: id) }
         owner.setRule(.inherit, for: id)
         if id != originalAppID && !NativeApp.presets.contains(where: { $0.rawValue == id }),
            let entry = item(for: id) {
@@ -362,6 +373,8 @@ final class Preferences: NSPanel, NSWindowDelegate {
             targetPicker.select(targetPicker.itemArray.first { $0.representedObject as? String == id })
         }
         targetPicker.toolTip = owner.fixedID
+        bookmarkButton.title = owner.bookmark == nil ? tr("设置链接…", "Set link…") : tr("编辑或移除…", "Edit or remove…")
+        bookmarkButton.toolTip = tr("仅用菜单跳转。锁定窗口或固定其他应用时暂停。", "Open from the menu only. Unavailable with a window lock or a different fixed target.")
         pin.title = owner.needsLock ? tr("解除窗口锁定", "Unlock window") : tr("锁定刚才的窗口", "Lock previous window")
         pin.isEnabled = owner.needsLock || (originalWindow != nil && owner.route(for: originalAppID) != .disabled &&
                         (owner.fixedID == nil || originalAppID == owner.fixedID))
@@ -385,8 +398,37 @@ final class Preferences: NSPanel, NSWindowDelegate {
             : owner.delivery == .immediate ? tr("核对通过后直接提交。已有草稿只停止。", "Submit after checks. Existing drafts stay manual.")
             : tr("转写稳定后开始倒计时。再按一次取消，保留文字。", "Countdown starts after checks. Press again to cancel.")
         timingHint.toolTip = timingHint.stringValue
-        exportButton.isEnabled = !owner.configuredIDs.isEmpty
+        exportButton.isEnabled = owner.defaults.dictionary(forKey: "appRules")?.isEmpty == false
         exportButton.toolTip = tr("仅导出高级页单独设置的规则，不含默认项。", "Only explicit rules in Advanced are exported.")
+    }
+
+    @objc private func editBookmark() {
+        let alert = NSAlert()
+        alert.messageText = tr("Codex 常用对话", "Saved Codex chat")
+        alert.informativeText = tr("填入本机对话链接或 UUID。仅在本机保存 ID，菜单只负责打开对话。锁定窗口或固定其他应用时暂停。", "Enter a local chat link or UUID. Only the ID is stored locally. The menu opens the chat without dictating. Unavailable with a window lock or a different fixed target.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 26))
+        field.placeholderString = "codex://threads/…"
+        field.stringValue = owner.bookmark?.url.absoluteString ?? ""
+        field.setAccessibilityLabel(alert.messageText)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: tr("保存", "Save"))
+        alert.addButton(withTitle: tr("取消", "Cancel"))
+        if owner.bookmark != nil { alert.addButton(withTitle: tr("移除", "Remove")) }
+        while true {
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                guard let saved = CodexBookmark(field.stringValue) else {
+                    alert.informativeText = tr("请输入有效 UUID 或 codex://threads/UUID，不支持参数或新建对话。", "Enter a UUID or codex://threads/UUID. Parameters and new-chat links are not supported.")
+                    continue
+                }
+                owner.defaults.set(saved.id, forKey: "codexBookmark")
+            case .alertThirdButtonReturn: owner.defaults.removeObject(forKey: "codexBookmark")
+            default: return
+            }
+            refreshActions()
+            return
+        }
     }
 
     @objc func changeTarget() {
@@ -485,7 +527,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         rule.isEnabled = appID != nil
         application.toolTip = appID
         removeButton.isEnabled = appID.map(owner.configuredIDs.contains) ?? false
-        removeButton.toolTip = tr("移除单独规则后恢复默认方式。", "Restore the default behavior for this app.")
+        removeButton.toolTip = tr("移除规则和此应用的快捷键，恢复默认方式。", "Remove this app’s rule and shortcut to restore defaults.")
         let options = rules
         let titles = options.map { choice -> String in
             if choice == .inherit && owner.scoped, let id = appID {
@@ -508,7 +550,12 @@ final class Preferences: NSPanel, NSWindowDelegate {
         busy.isEnabled = submit.isEnabled && owner.auto
         busy.selectItem(at: owner.busyMode.rawValue)
         submit.toolTip = submit.isEnabled ? nil : tr("请先恢复 Codex 自动听写", "Restore automatic mode for Codex first")
-        record.isEnabled = owner.active
+        record.isEnabled = owner.active && !owner.testing
+        let appKey = appID.flatMap(owner.appShortcut)
+        appRecord.isEnabled = record.isEnabled && appID != nil && (owner.route(for: appID) != .disabled || appKey != nil)
+        if !recordingKey || recordingApp == nil {
+            appRecord.title = appKey?.title ?? (owner.route(for: appID) == .disabled ? tr("请先启用应用", "Enable app first") : tr("跟随全局", "Use global"))
+        }
         fn.isEnabled = owner.active
         fn.state = owner.fnEnabled ? .on : .off
         device.stringValue = tr("系统默认输入 · ", "Default input · ") + InputDevice.name
@@ -538,7 +585,15 @@ final class Preferences: NSPanel, NSWindowDelegate {
         receiver.selectItem(at: ReceiverProfile.supported.firstIndex { $0 == ReceiverProfile.configured(owner.defaults) } ?? -1)
     }
 
+    @objc func beginAppRecording() {
+        guard appRecord.isEnabled, let appID else { return }
+        recordingApp = appID
+        recordingKey.toggle()
+        guard recordingKey else { refresh(); return }
+        appRecord.title = tr("按组合键 · 删除键清除", "Press keys · Delete clears")
+    }
     @objc func beginRecording() {
+        recordingApp = nil
         recordingKey.toggle()
         guard recordingKey else { refresh(); return }
         record.title = tr("按下组合键…", "Press shortcut…")
@@ -557,7 +612,8 @@ final class Preferences: NSPanel, NSWindowDelegate {
             if !event.isARepeat { capture(event.keyCode, flags: event.modifierFlags) }
             return
         }
-        if event.type == .leftMouseDown && !record.frame.contains(event.locationInWindow) {
+        let button = recordingApp == nil ? record : appRecord
+        if event.type == .leftMouseDown && !button.bounds.contains(button.convert(event.locationInWindow, from: nil)) {
             recordingKey = false
             refresh()
         }
@@ -566,16 +622,18 @@ final class Preferences: NSPanel, NSWindowDelegate {
 
     func capture(_ code: UInt16, flags: NSEvent.ModifierFlags) {
         guard recordingKey else { return }
-        if code == 53 { recordingKey = false; refresh(); return }
+        if code == 53 || (recordingApp != nil && appID != recordingApp) { recordingKey = false; refresh(); return }
         if [51,117].contains(code) && flags.intersection(Shortcut.modifiers).isEmpty {
-            _ = owner.setShortcut(nil)
+            _ = owner.setShortcut(nil, for: recordingApp)
         } else {
             guard let key = Shortcut(code: code, flags: flags) else {
-                note.stringValue = tr("请用至少两个修饰键 + 字母、数字或空格。", "Use 2+ modifiers and a letter, number or Space.")
+                if recordingApp != nil { appRecord.title = tr("两个修饰键 + 字母等", "2 modifiers + a key") }
+                else { note.stringValue = tr("请用至少两个修饰键 + 字母、数字或空格。", "Use 2+ modifiers and a letter, number or Space.") }
                 return
             }
-            guard owner.setShortcut(key) else {
-                note.stringValue = tr("组合键已占用或被保留，原设置未变。Esc 取消。", "Reserved or in use. Previous shortcut kept. Esc cancels.")
+            guard owner.setShortcut(key, for: recordingApp) else {
+                if recordingApp != nil { appRecord.title = tr("不可用 · Esc 取消", "Unavailable · Esc cancels") }
+                else { note.stringValue = tr("组合键已占用或被保留，原设置未变。Esc 取消。", "Reserved or in use. Previous shortcut kept. Esc cancels.") }
                 return
             }
         }
@@ -596,7 +654,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         }
         refresh()
     }
-    @objc func changeApplication() { refresh() }
+    @objc func changeApplication() { recordingKey = false; refresh() }
     @objc func changeRule() {
         guard let appID, rules.indices.contains(rule.indexOfSelectedItem) else { return }
         owner.setRule(rules[rule.indexOfSelectedItem], for: appID)
@@ -609,8 +667,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
     @objc func changeBusy() {
         guard busy.isEnabled, let mode = BusyMode(rawValue: busy.indexOfSelectedItem) else { return }
-        owner.defaults.set(mode.rawValue, forKey: "busyMode")
-        owner.reset()
+        owner.setBusyMode(mode)
         refresh()
     }
     @objc func changeSubmit() { if submit.isEnabled { owner.submit() }; refresh() }
