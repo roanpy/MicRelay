@@ -142,7 +142,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch panelState {
         case .excluded:
             menuApp = NSWorkspace.shared.frontmostApplication
-            appSettings()
+            settings()
         case .off: toggle()
         case .blocked, .waiting: retry()
         case .testing: test()
@@ -361,51 +361,34 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let model = defaults.bool(forKey: "legacy") ? "DJI 4008" : "DJI Mic Mini 2"
         menu.addItem(header(model: model))
         menu.addItem(.separator())
-        add(enabled ? tr("关闭麦克风按键", "Disable mic button") : tr("启用麦克风按键", "Enable mic button"), "power", #selector(toggle))
-        add(testing ? tr("结束测试，恢复原设置", "End test and restore settings") : tr("测试按键（不听写）", "Test button (no dictation)"), "waveform", #selector(test), testing)
-        add(tr("显示悬浮窗", "Show floating controls"), "rectangle.on.rectangle", #selector(togglePanel), panelShown)
+        add(enabled ? tr("关闭按键", "Disable button") : tr("启用按键", "Enable button"), "power", #selector(toggle))
+        add(testing ? tr("结束测试", "End test") : tr("测试按键", "Test button"), "waveform", #selector(test), testing)
+        add(panelShown ? tr("隐藏悬浮窗", "Hide floating controls") : tr("显示悬浮窗", "Show floating controls"),
+            "rectangle.on.rectangle", #selector(togglePanel))
         if (enabled || testing) && (!listening || panelState == .blocked) {
-            add(tr("授权并重新检查…", "Grant access and retry…"), "lock.open", #selector(retry))
-            if !USBReceiver.hasPermission || !testing && !AXIsProcessTrusted() {
-                add(tr("打开权限设置…", "Open privacy settings…"), "hand.raised", #selector(privacy))
-            }
+            add(tr("检查权限与连接…", "Check access and connection…"), "lock.open", #selector(checkAccess))
         }
-        menu.addItem(.sectionHeader(title: tr("听写方式", "Dictation")))
-        add(tr("始终用 macOS 听写", "Always use macOS Dictation"), "keyboard", systemOnly ? #selector(useAuto) : #selector(useSystem), systemOnly)
-        if let app = menuApp, app.bundleIdentifier != nil, app.processIdentifier != getpid() {
-            add(tr("当前应用设置…", "Current app settings…"), "app.badge", #selector(appSettings),
-                rule(for: app.bundleIdentifier) != .inherit)
-        }
-        if !systemOnly { add(tr("Codex 再按提交", "Second tap submits in Codex"), "paperplane", #selector(submit), auto) }
-        add(fnEnabled && FnShortcut.binding != .free ? tr("双击 Fn 暂停 · 请检查占用…", "Double Fn paused · Check binding…") : tr("双击 Fn 控制听写…", "Double Fn for dictation…"),
-            "globe", #selector(fnSettings), fnEnabled && FnShortcut.binding == .free)
-        menu.addItem(.sectionHeader(title: tr("偏好设置", "Preferences")))
-        add(tr("登录时启动", "Launch at login"), "power.circle", #selector(login), SMAppService.mainApp.status == .enabled)
-        if SMAppService.mainApp.status == .requiresApproval {
-            add(tr("前往批准登录项…", "Approve login item…"), "gearshape", #selector(approve))
-        }
-        add(tr("使用旧款 DJI 4008（实验）", "Legacy DJI 4008 (experimental)"), "cable.connector", #selector(changeDevice), defaults.bool(forKey: "legacy"))
         menu.addItem(.separator())
-        add(tr("帮助与版本更新…", "Help and updates…"), "questionmark.circle", #selector(help))
+        add(tr("设置…", "Settings…"), "gearshape", #selector(settings))
         add(tr("退出 MicRelay", "Quit MicRelay"), "rectangle.portrait.and.arrow.right", #selector(quit))
-
     }
 
-    @objc func appSettings() {
-        guard let app = menuApp, !app.isTerminated, let id = app.bundleIdentifier else { return }
-        let prompt = NSAlert()
-        prompt.messageText = app.localizedName ?? id
-        prompt.informativeText = tr("设置只用于这个应用。停用后不触发听写，接收器仍由 MicRelay 接管。",
-                                    "This rule applies to this app only. Disabling dictation leaves the receiver under MicRelay control.")
-        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 256, height: 28))
-        let options = AppRule.allCases
-        picker.addItems(withTitles: options.map(\.title))
-        picker.selectItem(at: options.firstIndex(of: rule(for: id)) ?? 0)
-        prompt.accessoryView = picker
-        prompt.addButton(withTitle: tr("保存", "Save"))
-        prompt.addButton(withTitle: tr("取消", "Cancel"))
-        guard prompt.runModal() == .alertFirstButtonReturn, options.indices.contains(picker.indexOfSelectedItem) else { return }
-        setRule(options[picker.indexOfSelectedItem], for: id)
+    @objc func checkAccess() {
+        let missing = !USBReceiver.hasPermission || !testing && !AXIsProcessTrusted()
+        configure(request: !missing)
+        if missing {
+            privacy()
+            watchPermission(input: !USBReceiver.hasPermission)
+        }
+    }
+
+    @objc func settings() {
+        guard NSApp.modalWindow == nil else { return }
+        reset()
+        let panel = Preferences(owner: self, app: menuApp)
+        panel.center()
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.runModal(for: panel)
     }
 
     @objc func fnSettings() {
@@ -523,22 +506,28 @@ MainActor.assumeIsolated {
     first.menuNeedsUpdate(first.menu)
     precondition(!first.enabled && !first.auto && !first.listening && !first.fnEnabled)
     print("System Fn availability:", FnShortcut.binding)
-    precondition(first.menu.item(withTitle: tr("Codex 再按提交", "Second tap submits in Codex")) != nil)
+    let settings = Preferences(owner: first, app: nil)
+    precondition(settings.submit.isEnabled && settings.submit.state == .off)
+    precondition(settings.fn.state == .off && settings.rule.isEnabled == false)
+    precondition(first.menu.items.filter { $0.action != nil }.count == 5)
+    precondition(first.menu.item(withTitle: tr("设置…", "Settings…")) != nil)
+    precondition(first.menu.items.allSatisfy { $0.submenu == nil })
     precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
     precondition(first.menu.item(withTag: 101)?.title == first.status)
-    precondition(first.menu.item(withTitle: tr("启用麦克风按键", "Enable mic button")) != nil)
+    precondition(first.menu.item(withTitle: tr("启用按键", "Enable button")) != nil)
     precondition(first.item.button?.image?.isTemplate == false)
     precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
     precondition(first.menu.items.filter { $0.badge != nil }.count == 2)
     precondition(first.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
     first.testing = true
     first.menuNeedsUpdate(first.menu)
-    precondition(first.menu.item(withTitle: tr("结束测试，恢复原设置", "End test and restore settings")) != nil)
+    precondition(first.menu.item(withTitle: tr("结束测试", "End test")) != nil)
+    precondition(first.menu.items.filter { $0.action != nil }.count == 6)
     first.testing = false
     let panel = FloatingPanel(owner: first)
     precondition(!panel.canBecomeKey && !panel.canBecomeMain)
     precondition(panel.styleMask.contains(.nonactivatingPanel) && panel.level == .floating)
-    precondition(first.panelShown && first.menu.item(withTitle: tr("显示悬浮窗", "Show floating controls"))?.state == .on)
+    precondition(first.panelShown && first.menu.item(withTitle: tr("隐藏悬浮窗", "Hide floating controls")) != nil)
     first.togglePanel()
     precondition(!first.panelShown && !first.enabled && !first.auto)
     panel.toggleCompact()
@@ -569,7 +558,15 @@ MainActor.assumeIsolated {
     next.toggle()
     precondition(!next.enabled && !next.listening && next.auto)
     next.menuNeedsUpdate(next.menu)
-    precondition(next.menu.item(withTitle: tr("Codex 再按提交", "Second tap submits in Codex")) == nil)
+    let secondSettings = Preferences(owner: next, app: nil)
+    precondition(!secondSettings.submit.isEnabled && secondSettings.submit.state == .on)
+    precondition(next.menu.item(withTitle: tr("显示悬浮窗", "Show floating controls")) != nil)
+    secondSettings.route.selectItem(at: 0)
+    secondSettings.changeRoute()
+    precondition(!next.systemOnly && secondSettings.submit.isEnabled)
+    secondSettings.route.selectItem(at: 1)
+    secondSettings.changeRoute()
+    precondition(next.systemOnly && !secondSettings.submit.isEnabled)
     next.press()
     precondition(next.status.hasPrefix(tr("已关闭", "Off")))
     next.setRule(.disabled, for: "example.test")
@@ -586,8 +583,8 @@ MainActor.assumeIsolated {
     precondition(!TriggerResult.rejected("OK").accepted && TriggerResult.requested("OK").accepted)
     precondition(next.voice.trigger(target: getpid(), route: .disabled, autoSend: true).accepted == false)
     precondition(!next.voice.observing)
-    precondition(next.menu.item(withTitle: tr("帮助与版本更新…", "Help and updates…")) != nil)
-    precondition(next.menu.item(withTitle: tr("双击 Fn 控制听写…", "Double Fn for dictation…")) != nil)
+    precondition(secondSettings.help.action == #selector(Controller.help))
+    precondition(secondSettings.fn.action == #selector(Preferences.changeFn))
     precondition(next.menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.title.isEmpty })
     print("Menu, app rules, sleep/wake and preferences passed", Language.chinese ? "zh" : "en")
     #else
