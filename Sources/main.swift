@@ -15,6 +15,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var seconds = 0
     private var clock = SessionClock()
     private var transient: PanelState?
+    var active: Bool { !defaults.bool(forKey: "paused") }
     var panelShown: Bool { !defaults.bool(forKey: "panelHidden") }
     private var suspended = false
     private var wakeTask: DispatchWorkItem?
@@ -47,9 +48,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func setShortcut(_ key: Shortcut?) -> Bool {
         if let key {
-            guard shortcut.replace(key) else { return false }
+            guard active, shortcut.replace(key) else { return false }
             defaults.set([Int(key.code), Int(key.flags.rawValue)], forKey: "shortcut")
-            if suspended || testing { shortcut.stop() }
+            if !active || suspended || testing { shortcut.stop() }
         } else {
             shortcut.stop()
             defaults.removeObject(forKey: "shortcut")
@@ -60,7 +61,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func syncKeyboard() {
         fn.stop()
-        guard !suspended && !testing else { shortcut.stop(); return }
+        guard active && !suspended && !testing else { shortcut.stop(); return }
         shortcut.action = { [weak self] in self?.press(.shortcut) }
         if let key = Shortcut(defaults), !shortcut.replace(key) {
             shortcut.stop()
@@ -76,7 +77,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let statusDot = StatusDot()
     let menu = NSMenu()
-    var status = tr("已关闭 · 保留原按键功能", "Off · Original button behavior")
+    var status = tr("就绪", "Ready")
     var testing = false
     var taps = 0
     var listening = false
@@ -144,7 +145,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch MenuGesture.resolve(option: flags.contains(.option), shift: flags.contains(.shift),
                                    other: !flags.intersection([.command, .control, .function]).isEmpty) {
         case .menu: openMenu()
-        case .toggle: toggle()
+        case .toggle: toggleMaster()
         case .test: test()
         }
     }
@@ -158,7 +159,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func syncPanel() {
-        guard panelShown else {
+        guard active && panelShown else {
             floating?.orderOut(nil)
             return
         }
@@ -172,7 +173,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshPanel() {
         updateIcon()
-        guard panelShown else { return }
+        guard active && panelShown else { return }
         let state = panelState
         var detail = status
         if state == .blocked {
@@ -180,10 +181,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             else if !testing && !AXIsProcessTrusted() { detail = tr("请允许辅助功能", "Allow Accessibility") }
             else { detail = tr("请重新连接接收器", "Reconnect receiver") }
         }
-        floating?.render(state, status: detail, seconds: seconds, dji: enabled || testing)
+        floating?.render(state, status: detail, seconds: seconds, canSubmit: sessionTrigger == .panel && auto)
     }
 
     @objc func panelAction() {
+        guard active, !suspended else { return }
         if let click = NSApp.currentEvent, click.type == .leftMouseUp, click.clickCount > 1 { return }
         switch panelState {
         case .excluded:
@@ -193,28 +195,44 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .blocked: checkAccess()
         case .waiting: test()
         case .testing: test()
-        case .ready, .check, .recording, .requested: press(.panel)
+        case .recording: finishPanel(submit: false)
+        case .ready, .check, .requested:
+            if !voice.observing { press(.panel) }
         }
     }
 
-    @objc func panelSecondary() {
-        if let click = NSApp.currentEvent, click.type == .leftMouseUp, click.clickCount > 1 { return }
-        if !enabled && !testing { test(); return }
-        testing = false
-        defaults.set(false, forKey: "enabled")
-        configure()
+    @objc func panelSubmit() {
+        guard auto, sessionTrigger == .panel, transient == .recording(true) else { return }
+        finishPanel(submit: true)
     }
 
-    @objc func panelMenu(_ sender: NSButton) { openMenu(anchor: sender) }
+    private func finishPanel(submit: Bool) {
+        guard active, !suspended, !testing, !menuOpen, NSApp.modalWindow == nil else { return }
+        guard AXIsProcessTrusted(), sessionTrigger != .receiver || USBReceiver.hasPermission else {
+            reset()
+            transient = .check
+            show(tr("请检查权限", "Check permissions"))
+            return
+        }
+        let result = voice.finishPanel(submit: submit)
+        reset()
+        transient = result.accepted ? .requested : .check
+        show(result.message)
+        feedback = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.transient == .requested { self?.reset() }
+            }
+        }
+    }
 
-    private func openMenu(anchor: NSButton? = nil) {
-        guard !menuOpen, let button = anchor ?? item.button else { return }
+    private func openMenu() {
+        guard !menuOpen, let button = item.button else { return }
         menuApp = NSWorkspace.shared.frontmostApplication
         menuOpen = true
         reset()
         button.highlight(true)
         defer { button.highlight(false); menuOpen = false }
-        if anchor == nil, let window = button.window, let screen = window.screen {
+        if let window = button.window, let screen = window.screen {
             // Keep the header below the visible menu bar, including on notched displays.
             let box = screen.visibleFrame
             let x = max(box.minX + 5, min(window.frame.minX, box.maxX - 300))
@@ -261,6 +279,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sessionWatch = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self, self.voice.observing else { timer.invalidate(); return }
+                guard AXIsProcessTrusted(), self.sessionTrigger != .receiver || USBReceiver.hasPermission else {
+                    self.reset()
+                    self.transient = .check
+                    self.show(tr("权限失效，请手动结束", "Finish manually"))
+                    return
+                }
+                guard self.voice.retainsFocus else {
+                    self.reset()
+                    self.show(tr("焦点已变，已取消提交", "Focus changed · No submit"))
+                    return
+                }
                 let age = ProcessInfo.processInfo.systemUptime - start
                 let state = self.voice.activeState()
                 switch self.clock.sample(age: age, toolbar: state != nil) {
@@ -295,7 +324,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var lastAction = -1.0
     func press(_ source: Trigger = .receiver) {
-        guard source.allowed(suspended: suspended, testing: testing, receiverReady: listening && (enabled || testing),
+        guard active, source.allowed(suspended: suspended, testing: testing, receiverReady: listening && (enabled || testing),
                             fnActive: fnEnabled, registered: shortcut.current != nil) else { return }
         if testing {
             taps += 1
@@ -356,12 +385,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         receiver.stop()
         listening = false
         reset()
+        guard active else { show(tr("语音控制已暂停", "Voice control paused")); return }
         guard !suspended else { show(tr("已暂停 · 等待唤醒", "Paused until wake")); return }
         guard enabled || testing else {
             if Shortcut(defaults) != nil && shortcut.current == nil && !suspended {
                 show(tr("快捷键冲突，请重新设置", "Shortcut unavailable"))
             } else {
-                show(tr("DJI 已关闭 · 可独立听写", "DJI off · Dictation available"))
+                show(tr("就绪", "Ready"))
             }
             return
         }
@@ -403,7 +433,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusColor: NSColor {
         if case .recording = transient { return .systemRed }
         if transient == .check { return .systemOrange }
-        if !enabled && !testing { return .systemGray }
+        if !active || suspended { return .systemGray }
+        if !enabled && !testing { return .systemGreen }
         if !listening || !receiver.connected { return .systemOrange }
         return testing ? .systemIndigo : .systemGreen
     }
@@ -443,33 +474,29 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         func add(_ text: String, _ symbol: String, _ action: Selector, _ checked: Bool = false) {
             let row = NSMenuItem(title: text, action: action, keyEquivalent: "")
             row.target = self
-            if action == #selector(toggle) { row.badge = NSMenuItemBadge(string: tr("⌥ 点按", "⌥ Click")) }
-            if action == #selector(test) { row.badge = NSMenuItemBadge(string: tr("⇧ 点按", "⇧ Click")) }
+            if action == #selector(toggleMaster) { row.badge = NSMenuItemBadge(string: tr("⌥ 点按", "⌥ Click")) }
             row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             row.state = checked ? .on : .off
             menu.addItem(row)
         }
         let model = defaults.bool(forKey: "legacy") ? "DJI 4008" : "DJI Mic Mini 2"
-        menu.addItem(header(model: enabled || testing ? model : (shortcut.current?.title ?? "macOS")))
+        menu.addItem(header(model: !active ? "" : (enabled || testing ? model : (shortcut.current?.title ?? "macOS"))))
         menu.addItem(.separator())
-        add(enabled ? tr("关闭 DJI 按键", "Disable DJI button") : tr("启用 DJI 按键", "Enable DJI button"), "power", #selector(toggle))
-        add(testing ? tr("结束测试", "End test") : tr("测试按键", "Test button"), "waveform", #selector(test), testing)
-        add(panelShown ? tr("隐藏悬浮窗", "Hide floating controls") : tr("显示悬浮窗", "Show floating controls"),
-            "rectangle.on.rectangle", #selector(togglePanel))
-        if (enabled || testing) && (!listening || !receiver.connected || !USBReceiver.hasPermission || (!testing && !AXIsProcessTrusted())) {
-            add(tr("检查权限与连接…", "Check access and connection…"), "lock.open", #selector(checkAccess))
-        }
+        add(tr("启用语音控制", "Enable voice control"), "power", #selector(toggleMaster), active)
+        add(tr("显示悬浮按钮", "Show floating button"), "rectangle.on.rectangle", #selector(togglePanel), panelShown)
         menu.addItem(.separator())
         add(tr("设置…", "Settings…"), "gearshape", #selector(settings))
         add(tr("退出 MicRelay", "Quit MicRelay"), "rectangle.portrait.and.arrow.right", #selector(quit))
     }
 
     @objc func checkAccess() {
-        let missing = !USBReceiver.hasPermission || !testing && !AXIsProcessTrusted()
+        guard active else { return }
+        let needsInput = (enabled || testing) && !USBReceiver.hasPermission
+        let missing = needsInput || (!testing && !AXIsProcessTrusted())
         configure(request: !missing)
         if missing {
-            privacy()
-            watchPermission(input: !USBReceiver.hasPermission)
+            privacy(input: needsInput)
+            watchPermission(input: needsInput)
         }
     }
 
@@ -477,6 +504,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard NSApp.modalWindow == nil else { return }
         reset()
         let panel = Preferences(owner: self, app: menuApp)
+        if testing { panel.showAdvanced(true) }
         panel.center()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.runModal(for: panel)
@@ -516,21 +544,30 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard prompt.runModal() == .alertSecondButtonReturn, FnShortcut.binding == .free else { return false }
         defaults.set(true, forKey: "fnPair")
         syncKeyboard()
-        if !AXIsProcessTrusted() {
+        if active && !AXIsProcessTrusted() {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
             watchPermission(input: false)
         }
         return false
     }
 
-    @objc func privacy() {
-        let pane = USBReceiver.hasPermission ? "Privacy_Accessibility" : "Privacy_ListenEvent"
+    func privacy(input: Bool) {
+        let pane = input ? "Privacy_ListenEvent" : "Privacy_Accessibility"
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
             NSWorkspace.shared.open(url)
         }
     }
 
+    @objc func toggleMaster() {
+        defaults.set(active, forKey: "paused")
+        testing = false
+        taps = 0
+        configure()
+        syncPanel()
+    }
+
     @objc func toggle() {
+        guard active else { return }
         testing = false
         defaults.set(!enabled, forKey: "enabled")
         configure(request: true)
@@ -542,7 +579,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(!defaults.bool(forKey: "legacy"), forKey: "legacy")
         configure()
     }
-    @objc func test() { testing.toggle(); taps = 0; configure(request: true) }
+    @objc func test() {
+        guard active else { return }
+        testing.toggle()
+        taps = 0
+        configure(request: true)
+    }
     @objc func submit() {
         if !auto {
             let alert = NSAlert()
@@ -568,7 +610,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         alert.messageText = "MicRelay " + version
         alert.informativeText = tr("""
-        悬浮窗左侧大按钮可独立切换听写，拖动文字可移动，点箭头收起或展开。默认空闲 5 秒收起，悬停展开。暂停只关闭按键接管，× 只隐藏悬浮窗，可从菜单栏恢复。
+        点击悬浮麦克风切换听写，拖动即可移动。空闲时自动收起。方块只停止，纸飞机尝试提交。取消“启用语音控制”会暂停全部触发方式。
 
         点按菜单栏图标打开菜单。按住 Option 点按可启停，按住 Shift 点按可开始或结束按键测试。
 
@@ -584,7 +626,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Dictation needs Accessibility. DJI buttons also need Input Monitoring. Test mode only counts taps.
 
-        Option-click the icon to toggle control. Shift-click to test. Drag the panel text or use the arrow to collapse. By default the panel collapses after 5s of inactivity and expands on hover. Closing it does not disable the button.
+        Option-click the icon to toggle control. Shift-click to test. Drag the microphone to move it. The square stops without sending. The paper plane requests submission. Disable voice control to pause all triggers.
 
         Codex uses its dictation button first. Other apps default to macOS Dictation. A custom shortcut, the floating button and optional double Fn work without DJI. Finish active dictation in the original app before quitting.
         """)
@@ -612,7 +654,11 @@ MainActor.assumeIsolated {
     let settings = Preferences(owner: first, app: nil)
     precondition(Shortcut.keys.count == 37 && Shortcut.keys[46] == "M")
     precondition(Shortcut(code: 46, flags: [.command]) == nil)
-    precondition(Shortcut(code: 36, flags: [.command,.option]) == nil)
+    for code: UInt16 in [36,76,53,48,51,63,117] {
+        for flags: NSEvent.ModifierFlags in [[], [.command,.option], Shortcut.modifiers] {
+            precondition(Shortcut(code: code, flags: flags) == nil)
+        }
+    }
     precondition(Shortcut(code: 2, flags: [.command,.shift])!.reserved)
     precondition(Shortcut(code: 46, flags: [.command,.option])!.title == "⌥⌘M")
     settings.beginRecording()
@@ -623,37 +669,58 @@ MainActor.assumeIsolated {
     precondition(!first.enabled && first.shortcut.current == nil)
     precondition(settings.submit.isEnabled && settings.submit.state == .off)
     precondition(settings.fn.state == .off && settings.rule.isEnabled == false)
-    precondition(first.menu.items.filter { $0.action != nil }.count == 5)
+    precondition(first.menu.items.filter { $0.action != nil }.count == 4)
     precondition(first.menu.item(withTitle: tr("设置…", "Settings…")) != nil)
     precondition(first.menu.items.allSatisfy { $0.submenu == nil })
     precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
     precondition(first.menu.item(withTag: 101)?.title == first.status)
-    precondition(first.menu.item(withTitle: tr("启用 DJI 按键", "Enable DJI button")) != nil)
+    precondition(first.menu.item(withTitle: tr("启用语音控制", "Enable voice control"))?.state == .on)
     precondition(first.item.button?.image?.isTemplate == true)
     precondition(!MicMark.appIcon.isTemplate)
     precondition(first.statusDot.superview === first.item.button)
     precondition(first.statusDot.hitTest(.zero) == nil)
-    precondition(first.statusDot.color == .systemGray)
+    precondition(first.statusDot.color == .systemGreen)
     precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
-    precondition(first.menu.items.filter { $0.badge != nil }.count == 2)
+    precondition(first.menu.items.filter { $0.badge != nil }.count == 1)
     precondition(first.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
     first.testing = true
     first.menuNeedsUpdate(first.menu)
-    precondition(first.menu.item(withTitle: tr("结束测试", "End test")) != nil)
-    precondition(first.menu.items.filter { $0.action != nil }.count == 6)
+    precondition(first.menu.item(withTitle: tr("结束测试", "End test")) == nil)
+    precondition(first.menu.items.filter { $0.action != nil }.count == 4)
     first.testing = false
     let panel = FloatingPanel(owner: first)
     precondition(!panel.canBecomeKey && !panel.canBecomeMain)
     precondition(panel.styleMask.contains(.nonactivatingPanel) && panel.level == .floating)
-    precondition(first.panelShown && first.menu.item(withTitle: tr("隐藏悬浮窗", "Hide floating controls")) != nil)
+    precondition(first.panelShown && first.menu.item(withTitle: tr("显示悬浮按钮", "Show floating button"))?.state == .on)
     first.togglePanel()
     precondition(!first.panelShown && !first.enabled && !first.auto)
-    panel.toggleCompact()
-    precondition(panel.compact && panel.frame.width == 106)
-    let copy = FloatingPanel(owner: first)
-    precondition(copy.compact && copy.frame.width == 106)
-    panel.toggleCompact()
-    precondition(!panel.compact && panel.frame.width == 368)
+    precondition(panel.compact && panel.frame.width == 56)
+    precondition(panel.contentView!.subviews.compactMap { $0 as? PanelButton }.filter { !$0.isHidden }.count == 1)
+    panel.render(.requested, status: "Test")
+    precondition(!panel.compact && panel.frame.width == 230)
+    precondition(settings.pages.selectedSegment == 0 && settings.rule.isHiddenOrHasHiddenAncestor)
+    settings.showAdvanced(true)
+    precondition(!settings.rule.isHiddenOrHasHiddenAncestor && settings.dji.isHiddenOrHasHiddenAncestor)
+    settings.showAdvanced(false)
+    first.toggleMaster()
+    precondition(!first.active && !first.listening && first.shortcut.current == nil)
+    precondition(!Controller(defaults: prefs).active)
+    first.menuNeedsUpdate(first.menu)
+    precondition(first.menu.item(withTitle: tr("启用语音控制", "Enable voice control"))?.state == .off)
+    settings.refresh()
+    precondition(!settings.dji.isEnabled && !settings.record.isEnabled && !settings.test.isEnabled)
+    first.toggle()
+    precondition(!first.enabled)
+    first.panelSubmit()
+    precondition(!first.voice.observing)
+    first.test()
+    precondition(!first.testing)
+    first.press(.panel)
+    precondition(!first.voice.observing)
+    first.toggleMaster()
+    settings.refresh()
+    precondition(first.active && !first.enabled && !first.panelShown && settings.dji.isEnabled)
+    precondition(!first.voice.finishPanel(submit: true).accepted && !first.voice.finishPanel(submit: false).accepted)
     let screen = NSRect(x: 0, y: 24, width: 1440, height: 800)
     let left = NSRect(x: -1440, y: 24, width: 1440, height: 800)
     let size = panel.frame.size
@@ -666,9 +733,13 @@ MainActor.assumeIsolated {
                   .testing(2), .requested, .check] {
         panel.render(state, status: "Test")
         let buttons = panel.contentView!.subviews.compactMap { $0 as? PanelButton }
-        precondition(buttons.count == 5 && buttons.allSatisfy { $0.image != nil && !$0.acceptsFirstResponder })
+        precondition(buttons.count == 2 && buttons.filter { !$0.isHidden }.count == 1 && buttons.allSatisfy { $0.image != nil && !$0.acceptsFirstResponder })
     }
-    let small = NSSize(width: 106, height: 60)
+    panel.render(.recording(true), status: "Test", canSubmit: true)
+    precondition(panel.frame.width == 274 && panel.contentView!.subviews.compactMap { $0 as? PanelButton }.allSatisfy { !$0.isHidden })
+    panel.render(.recording(true), status: "Test", canSubmit: false)
+    precondition(panel.frame.width == 230)
+    let small = NSSize(width: 56, height: 56)
     let corner = NSRect(x: -1435, y: 33, width: 106, height: 60)
     precondition(FloatingPanel.snap(corner, to: left) == left.origin)
     let far = NSRect(x: 1324, y: 753, width: 106, height: 60)
@@ -702,14 +773,28 @@ MainActor.assumeIsolated {
     settings.changePanelMode()
     panel.collapseIfIdle(pointerInside:false)
     precondition(!panel.compact && prefs.bool(forKey:"manualPanel"))
-    panel.toggleCompact()
     panel.render(.recording(false),status:"Test")
-    precondition(panel.compact)
+    precondition(!panel.compact)
     settings.automatic.state = .on
     settings.changePanelMode()
     panel.render(.testing(1),status:"Test")
     panel.collapseIfIdle(pointerInside:false)
     precondition(!panel.compact)
+    if let box = NSScreen.main?.visibleFrame {
+        for x in [box.minX, box.midX - 29, box.midX, box.maxX - 56] {
+            panel.render(.ready, status: "")
+            panel.collapseIfIdle(pointerInside: false)
+            panel.setFrameOrigin(NSPoint(x: x, y: box.midY))
+            let point = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+            panel.render(.requested, status: "")
+            panel.render(.recording(true), status: "", canSubmit: true)
+            let controls = panel.contentView!.subviews.compactMap { $0 as? PanelButton }
+            let stop = controls.first { $0.action == #selector(Controller.panelAction) }!
+            let send = controls.first { $0.action == #selector(Controller.panelSubmit) }!
+            precondition(stop.frame.contains(panel.convertPoint(fromScreen: point)))
+            precondition(!send.frame.contains(panel.convertPoint(fromScreen: point)))
+        }
+    }
     first.useSystem()
     prefs.set(true, forKey: "submit")
     prefs.set(true, forKey: "enabled")
@@ -720,7 +805,7 @@ MainActor.assumeIsolated {
     next.menuNeedsUpdate(next.menu)
     let secondSettings = Preferences(owner: next, app: nil)
     precondition(!secondSettings.submit.isEnabled && secondSettings.submit.state == .on)
-    precondition(next.menu.item(withTitle: tr("显示悬浮窗", "Show floating controls")) != nil)
+    precondition(next.menu.item(withTitle: tr("显示悬浮按钮", "Show floating button"))?.state == .off)
     secondSettings.route.selectItem(at: 0)
     secondSettings.changeRoute()
     precondition(!next.systemOnly && secondSettings.submit.isEnabled)
@@ -728,7 +813,7 @@ MainActor.assumeIsolated {
     secondSettings.changeRoute()
     precondition(next.systemOnly && !secondSettings.submit.isEnabled)
     next.press()
-    precondition(next.status.hasPrefix(tr("DJI 已关闭", "DJI off")))
+    precondition(next.status.hasPrefix(tr("就绪", "Ready")))
     next.setRule(.disabled, for: "example.test")
     precondition(next.rule(for: "example.test") == .disabled && next.rule(for: "example.other") == .inherit)
     next.setRule(.system, for: "example.test")
@@ -739,7 +824,7 @@ MainActor.assumeIsolated {
     precondition(!next.listening && !next.testing)
     next.wake()
     RunLoop.current.run(until: Date().addingTimeInterval(1))
-    precondition(!next.listening && next.status.hasPrefix(tr("DJI 已关闭", "DJI off")))
+    precondition(!next.listening && next.status.hasPrefix(tr("就绪", "Ready")))
     precondition(!TriggerResult.rejected("OK").accepted && TriggerResult.requested("OK").accepted)
     precondition(next.voice.trigger(target: getpid(), route: .disabled, autoSend: true).accepted == false)
     precondition(!next.voice.observing)

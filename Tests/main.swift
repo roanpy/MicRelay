@@ -43,7 +43,7 @@ check(ComposerPolicy.sendIndex(roles: ["AXButton"], labels: ["发送"]) == nil)
 check(ComposerPolicy.sendIndex(roles: ["AXButton"], labels: ["完成听写并提交"]) == 0)
 check(ComposerPolicy.sendIndex(roles: ["AXButton","AXButton"], labels: ["完成听写并提交","完成听写并提交"]) == nil)
 check(ComposerPolicy.sendIndex(roles: live, labels: []) == nil)
-check(ComposerPolicy.canArm(count: 1, controls: ["听写","停止"]))
+check(!ComposerPolicy.canArm(count: 1, controls: ["听写","停止"]))
 check(ComposerPolicy.canArm(count: 0, controls: ["听写","开始新的语音聊天"]))
 check(!ComposerPolicy.canArm(count: 2, controls: ["听写","停止"]))
 check(!ComposerPolicy.canArm(count: 1, controls: ["听写","排队"]))
@@ -156,4 +156,54 @@ for source in [Trigger.receiver, .fn, .shortcut, .panel] {
         }
     }
 }
+// No draft, focus, keyboard or audio data is required for these regressions.
+for label in ["听写", "Dictate", "聽寫"] {
+    for n in [-1,0,1,2,99] {
+        check(ComposerPolicy.canArm(count:n, controls:[label,"Stop"]) == (n == 0))
+    }
+    check(!ComposerPolicy.canArm(count:0, controls:[label,label,"Stop"]))
+    for action in ["发送","Send","排队","Queue","提交","Submit","傳送","排隊"] {
+        check(!ComposerPolicy.canArm(count:0, controls:[label,"Stop",action]))
+    }
+}
+for name in Submit.labels {
+    check(ComposerPolicy.sendIndex(roles:["AXButton"], labels:[name]) == 0)
+    for extra in ["Send","发送",name,"Queue",""] {
+        check(ComposerPolicy.sendIndex(roles:["AXButton","AXButton"],labels:[name,extra]) == nil)
+    }
+}
+for role: String? in ["AXTextArea","AXTextField","AXComboBox","AXWebArea","AXButton","AXGroup","AXWindow",nil] {
+    for enabled in [true,false] {
+        for editable in [true,false] {
+            let valid = ["AXTextArea","AXTextField","AXComboBox"].contains(role ?? "") && enabled && editable
+            check(TextTarget.allows(role:role,subrole:nil,enabled:enabled,editable:editable) == valid)
+            check(!TextTarget.allows(role:role,subrole:"AXSecureTextField",enabled:enabled,editable:editable))
+        }
+    }
+}
+for role in ["AXComboBox","AXTextArea","AXTextField"] {
+    check(!TextTarget.allows(role:role,subrole:nil,enabled:nil,editable:nil))
+}
+for age in [-1,0,0.8,2.99,3.0,4.2,299.99,300,Double.infinity,Double.nan] {
+    for confirmed in [false,true] {
+        for same in [false,true] {
+            for route in [false,true] {
+                let valid = same && route && age >= 0 && age < 300 && (age < 3 || confirmed)
+                check(SessionGuard.valid(age:age,confirmed:confirmed,sameFocus:same,sameRoute:route) == valid)
+            }
+        }
+    }
+}
+for key in ["Cmd + Shift + D","Cmd+Shift+D","⇧D","⌘⇧D",""] {
+    let data = try! JSONSerialization.data(withJSONObject:[["key":key,"command":"other"]])
+    check(!CodexBinding.unchanged(data))
+}
+for late in [3.0,4.2,299] {
+    var c = SessionClock()
+    check(c.sample(age:late,toolbar:true) == .unavailable)
+    check(c.confirmedAt == nil)
+}
+var inverted = PressFilter()
+check(!inverted.accept(pressed:true,at:3))
+check(!inverted.accept(pressed:false,at:2))
 print("\(count) checks passed")

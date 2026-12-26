@@ -33,6 +33,24 @@ struct Focus: Equatable {
         a.pid == b.pid && CFEqual(a.window, b.window) && CFEqual(a.editor, b.editor)
     }
 
+    var acceptsDictation: Bool {
+        var settable = DarwinBoolean(false)
+        let editable = attr(editor, "AXEditable") as? Bool ??
+            (AXUIElementIsAttributeSettable(editor, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue)
+        return TextTarget.allows(role: attr(editor, kAXRoleAttribute) as? String,
+                          subrole: attr(editor, kAXSubroleAttribute) as? String,
+                          enabled: attr(editor, kAXEnabledAttribute) as? Bool,
+                          editable: editable)
+    }
+
+    // Electron may expose a read-only transcript while recording. Only use
+    // recognized Codex controls in that state, never the system key fallback.
+    var codexEditor: Bool {
+        attr(editor, kAXRoleAttribute) as? String == "AXTextArea" &&
+        attr(editor, kAXSubroleAttribute) as? String != "AXSecureTextField" &&
+        attr(editor, kAXEnabledAttribute) as? Bool != false
+    }
+
     private var controls: [String] {
         guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
               let parent = element(editor, kAXParentAttribute) else { return [] }
@@ -122,11 +140,15 @@ struct Focus: Equatable {
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }
 
-    func submit(age: Double) -> Bool {
+    func submit(start: Double) -> Bool {
+        let age = ProcessInfo.processInfo.systemUptime - start
         guard let send = dictationSend(),
               Submit.allowed(enabled: true, sameFocus: self == Focus.current(), age: age, matches: 1),
               attr(send, kAXEnabledAttribute) as? Bool == true,
-              let confirmed = dictationSend(), CFEqual(send, confirmed), Focus.current() == self
+              let confirmed = dictationSend(), CFEqual(send, confirmed),
+              attr(confirmed, kAXEnabledAttribute) as? Bool == true,
+              codexEditor, Focus.current() == self,
+              ProcessInfo.processInfo.systemUptime - start < 300
         else { return false }
         return AXUIElementPerformAction(send, kAXPressAction as CFString) == .success
     }
@@ -143,15 +165,40 @@ enum TriggerResult {
 
 @MainActor
 final class Dictation {
-    private var observed: (focus: Focus, start: Double, armed: Bool)?
+    private var observed: (focus: Focus, start: Double, armed: Bool, confirmed: Bool)?
     func reset() { observed = nil }
 
     // Only inspect the toolbar of a session started here. Never fetch transcript text.
     var observing: Bool { observed != nil }
+    var retainsFocus: Bool {
+        guard let observed else { return false }
+        return observed.focus == Focus.current()
+    }
     func activeState() -> PanelState? {
-        guard let observed, observed.focus == Focus.current(), observed.focus.dictationSend() != nil else { return nil }
-        let armed = observed.armed && ProcessInfo.processInfo.systemUptime - observed.start < 300
+        guard let observed, AXIsProcessTrusted(), observed.focus == Focus.current(),
+              observed.focus.codexEditor, observed.focus.dictationSend() != nil,
+              SessionGuard.valid(age: ProcessInfo.processInfo.systemUptime - observed.start,
+                                 confirmed: observed.confirmed, sameFocus: observed.focus == Focus.current(),
+                                 sameRoute: true) else { return nil }
+        self.observed?.confirmed = true
+        let armed = observed.armed
         return .recording(armed)
+    }
+
+    // A stop click must never fall through to submission or restart dictation.
+    func finishPanel(submit: Bool) -> TriggerResult {
+        defer { reset() }
+        let failure = TriggerResult.rejected(tr("请在 Codex 中确认", "Check Codex manually"))
+        guard let observed, observed.confirmed, AXIsProcessTrusted(), observed.focus == Focus.current(),
+              observed.focus.codexEditor, observed.focus.dictationSend() != nil else { return failure }
+        if submit {
+            guard observed.armed, observed.focus.submit(start: observed.start) else { return failure }
+            return .requested(tr("已请求提交", "Submit requested"))
+        }
+        let stop: Set<String> = ["Stop dictation", "停止听写", "停止聽寫"]
+        guard let button = observed.focus.dictationButton(labels: stop),
+              observed.focus.invoke(button, labels: stop) else { return failure }
+        return .requested(tr("停止请求 · 手动发送", "Stop · Send manually"))
     }
 
     func trigger(target: pid_t, route: Route, autoSend: Bool) -> TriggerResult {
@@ -170,21 +217,30 @@ final class Dictation {
         }
         let focus = Focus.current()
         guard let focus, focus.pid == pid else { reset(); return .rejected(tr("请先点入普通输入框", "Click an editable field first")) }
+        // Never reacquire an editor for a follow-up press. Recovery is start-only.
+        if let observed, !SessionGuard.valid(age: ProcessInfo.processInfo.systemUptime - observed.start,
+                                             confirmed: observed.confirmed, sameFocus: observed.focus == focus,
+                                             sameRoute: route == .codex) {
+            reset()
+            return .rejected(tr("会话已变化，请手动确认", "Session changed"))
+        }
         switch route {
         case .disabled: return .rejected(tr("当前应用已停用", "Disabled in this app"))
         case .system:
             reset()
+            guard focus.acceptsDictation else { return .rejected(tr("请点入可编辑输入框", "Select an editable field")) }
             return systemDictation(focus)
         case .antigravity:
             reset()
             let labels: Set<String> = ["Start dictation", "Stop dictation", "Start voice input", "Stop voice input",
                 "Start voice dictation", "Stop voice dictation", "开始听写", "停止听写", "开始语音输入", "停止语音输入"]
-            guard app.bundleIdentifier == "com.google.antigravity",
+            guard app.bundleIdentifier == "com.google.antigravity", focus.acceptsDictation,
                   let button = focus.dictationButton(labels: labels), focus.invoke(button, labels: labels)
             else { return .rejected(tr("请检查原生听写按钮", "Check dictation button")) }
             return .requested(tr("原生听写 · 手动发送", "Send manually"))
         case .codex:
-            guard let focus = focus.composer(), focus.restoreFocus() else {
+            let candidate = observed == nil ? focus.composer() : focus
+            guard let focus = candidate, focus.codexEditor, focus.restoreFocus() else {
                 reset()
                 return .rejected(tr("请点入 Codex 输入框", "Select Codex editor"))
             }
@@ -192,6 +248,9 @@ final class Dictation {
             let starting = focus.hasDictate
             let previous = observed
             reset()
+            guard starting || focus.dictationSend() != nil else {
+                return .rejected(tr("请确认听写状态", "Check dictation status"))
+            }
             if let previous {
                 let age = now - previous.start
                 switch FollowUp.choose(sameFocus: previous.focus == focus && focus == Focus.current(),
@@ -200,14 +259,14 @@ final class Dictation {
                 case .cancel:
                     return .rejected(tr("状态已变，请手动确认", "Check Codex manually"))
                 case .submit:
-                    guard focus.submit(age: age) else {
+                    guard focus.submit(start: previous.start) else {
                         return .rejected(tr("请核对发送结果", "Check send status"))
                     }
                     return .requested(tr("已请求提交", "Submit requested"))
                 case .stop: break
                 }
             }
-            let eligible = starting && autoSend && focus.canArm
+            let eligible = starting && autoSend && focus.acceptsDictation && focus.canArm
             let labels: Set<String> = starting ? ["听写", "Dictate", "聽寫"] : ["Stop dictation", "停止听写", "停止聽寫"]
             if let button = focus.dictationButton(labels: labels) {
                 guard focus.invoke(button, labels: labels) else {
@@ -227,7 +286,7 @@ final class Dictation {
                 }
             }
             if !starting { return .requested(tr("停止请求 · 手动发送", "Stop · Send manually")) }
-            observed = (focus, now, eligible)
+            observed = (focus, now, eligible, false)
             return .requested(eligible ? tr("等待听写确认", "Awaiting dictation") : tr("请手动发送", "Send manually"))
         }
     }
@@ -238,11 +297,13 @@ final class Dictation {
                 for item in children(menu).flatMap(children) {
                     let title = attr(item, kAXTitleAttribute) as? String ?? ""
                     let names = ["Start Dictation", "Stop Dictation", "开始听写", "停止听写", "開始聽寫", "停止聽寫"]
-                    if names.contains(title.replacingOccurrences(of: "…", with: "")),
-                       Focus.current() == focus,
-                       AXUIElementPerformAction(item, kAXPressAction as CFString) == .success {
-                        return .requested(tr("已调用系统听写菜单", "macOS Dictation menu invoked"))
+                    let name = title.replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "")
+                    guard names.contains(name) else { continue }
+                    guard attr(item, kAXEnabledAttribute) as? Bool == true, Focus.current() == focus,
+                          AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+                        return .rejected(tr("请检查系统听写", "Check macOS Dictation"))
                     }
+                    return .requested(tr("已调用系统听写菜单", "macOS Dictation menu invoked"))
                 }
             }
         }
@@ -250,6 +311,7 @@ final class Dictation {
         guard FnShortcut.nativeDoubleFn else { return .rejected(tr("请从编辑菜单启动听写", "Use Edit → Dictation")) }
         guard Focus.current() == focus else { return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }
         for down in [true, false, true, false] {
+            if down && Focus.current() != focus { return .rejected(tr("焦点变化，已取消", "Focus changed")) }
             guard let key = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: down) else {
                 return .rejected(tr("无法模拟 Fn", "Could not simulate Fn"))
             }

@@ -3,7 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
 target="$(uname -m)-apple-macosx14.0"
-if [[ ${1:-} == test ]]; then
+if [[ ${1:-} == test || ${1:-} == test-intel ]]; then
+  if [[ $1 == test-intel ]]; then
+    target="x86_64-apple-macosx14.0"
+  fi
+  echo "Test target: $target"
   swiftc -target "$target" Sources/Language.swift Sources/Policy.swift Tests/main.swift -o .build/tests
   .build/tests
   swiftc -target "$target" -D SMOKE_TEST Sources/*.swift -o .build/menu-test

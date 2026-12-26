@@ -2,6 +2,27 @@ import Cocoa
 
 // A panel click must leave the target application's insertion point alone.
 final class PanelButton: NSButton {
+    var draggable = false
+    override func mouseDown(with event: NSEvent) {
+        guard draggable, let window else { super.mouseDown(with: event); return }
+        let start = NSEvent.mouseLocation
+        let origin = window.frame.origin
+        var moved = false
+        highlight(true)
+        defer { highlight(false) }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let point = NSEvent.mouseLocation
+            let dx = point.x - start.x, dy = point.y - start.y
+            if hypot(dx, dy) > 4 { moved = true }
+            if next.type == .leftMouseUp {
+                if !moved && bounds.contains(convert(next.locationInWindow, from: nil)) {
+                    sendAction(action, to: target)
+                }
+                break
+            }
+            if moved { window.setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy)) }
+        }
+    }
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
@@ -27,18 +48,14 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         return image
     }()
     private let secondary = PanelButton()
-    private let collapse = PanelButton()
-    private let more = PanelButton()
-    private let hide = PanelButton()
-    private let compactGrip = Grip()
     private(set) var compact = false
+    private var pinnedRight = false
     private let heading = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
     private let grip = Grip()
     private let dot = NSView()
     private var save: Timer?
     private var idle: Timer?
-    private var hover: Timer?
     private var state: PanelState?
     private var automatic: Bool { !prefs.bool(forKey: "manualPanel") }
     private var busy: Bool {
@@ -53,7 +70,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
 
     init(owner: Controller) {
         prefs = owner.defaults
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 368, height: 76),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 274, height: 76),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "MicRelay"
         level = .floating
@@ -72,9 +89,6 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         body.layer?.borderWidth = 1
         body.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         contentView = body
-        body.addTrackingArea(NSTrackingArea(rect: .zero,
-            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self))
-
         func button(_ b: PanelButton, x: CGFloat, size: CGFloat, _ name: String, _ tip: String, _ action: Selector) {
             b.frame = NSRect(x: x, y: (76-size)/2, width: size, height: size)
             b.title = ""
@@ -93,13 +107,11 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             body.addSubview(b)
         }
         button(mainButton, x: 12, size: 52, "power", tr("切换听写", "Toggle dictation"), #selector(Controller.panelAction))
-        button(secondary, x: 222, size: 32, "pause.fill", tr("暂停接管", "Disable mic button"), #selector(Controller.panelSecondary))
-        button(more, x: 258, size: 32, "ellipsis", tr("更多设置", "More settings"), #selector(Controller.panelMenu(_:)))
-        button(hide, x: 330, size: 32, "xmark", tr("隐藏悬浮窗", "Hide floating controls"), #selector(Controller.togglePanel))
-        button(collapse, x: 294, size: 32, "chevron.right", tr("收起悬浮窗", "Collapse"), #selector(toggleCompact))
-        collapse.target = self
-        compactGrip.frame = NSRect(x: 55, y: 5, width: 15, height: 50)
-        body.addSubview(compactGrip)
+        mainButton.draggable = true
+        button(secondary, x: 224, size: 38, "paperplane.fill", tr("结束并尝试提交", "Finish and submit"), #selector(Controller.panelSubmit))
+        secondary.layer?.backgroundColor = mint.cgColor
+        secondary.contentTintColor = ink
+        secondary.isHidden = true
         grip.frame = NSRect(x: 69, y: 0, width: 150, height: 76)
         body.addSubview(grip)
         dot.frame = NSRect(x: 9, y: 46, width: 7, height: 7)
@@ -116,82 +128,52 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             field.lineBreakMode = .byTruncatingTail
             grip.addSubview(field)
         }
-        resize(compact: prefs.bool(forKey: "panelCompact"))
+        resize(compact: automatic)
         restorePosition()
         delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(restorePosition),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        idle?.invalidate()
-        hover?.invalidate()
-        guard automatic, compact else { return }
-        hover = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isVisible, self.automatic, self.compact,
-                      NSEvent.pressedMouseButtons == 0, self.frame.contains(NSEvent.mouseLocation) else { return }
-                self.resize(compact: false)
-                self.scheduleIdle()
-            }
-        }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hover?.invalidate()
-        scheduleIdle()
-    }
-
     func scheduleIdle() {
         idle?.invalidate()
         guard automatic, !compact, !busy else { return }
-        idle = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+        idle = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isVisible else { return }
-                self.collapseIfIdle(pointerInside: self.frame.contains(NSEvent.mouseLocation))
+                self.collapseIfIdle(pointerInside: NSEvent.pressedMouseButtons != 0 && self.frame.contains(NSEvent.mouseLocation))
             }
         }
     }
 
     func collapseIfIdle(pointerInside: Bool) {
-        guard automatic, !compact, !busy, !pointerInside else { return }
+        guard automatic, !compact, !busy else { return }
+        if pointerInside { scheduleIdle(); return }
         resize(compact: true)
     }
 
     func updateMode() {
-        hover?.invalidate()
-        if !automatic { resize(compact: prefs.bool(forKey: "panelCompact")) }
-        else if busy && compact { resize(compact: false) }
+        resize(compact: automatic && !busy)
         scheduleIdle()
-    }
-
-    @objc func toggleCompact() {
-        hover?.invalidate()
-        resize(compact: !compact)
-        scheduleIdle()
-        prefs.set(compact, forKey: "panelCompact")
-        prefs.set(NSStringFromPoint(frame.origin), forKey: "panelOrigin")
-        prefs.set(NSStringFromSize(frame.size), forKey: "panelSize")
     }
 
     private func resize(compact: Bool) {
+        let wasCompact = self.compact
         self.compact = compact
-        let size = compact ? NSSize(width: 106, height: 60) : NSSize(width: 368, height: 76)
+        let size = compact ? NSSize(width: 56, height: 56) : NSSize(width: secondary.isHidden ? 230 : 274, height: 76)
         let box = screen?.visibleFrame ?? frame
-        let origin = Self.anchor(frame, size: size, screen: box)
+        // Keep Stop over the previous microphone position. Never put Send there.
+        if wasCompact { pinnedRight = frame.midX >= box.midX }
+        var origin = Self.anchor(frame, size: size, screen: box)
+        origin.x = pinnedRight ? frame.maxX - size.width : frame.minX
         let clamped = Self.placement(saved: origin, size: size, screens: NSScreen.screens.map(\.visibleFrame))
         setFrame(NSRect(origin: clamped ?? origin, size: size), display: true)
-        for view in [grip, secondary, more, hide] { view.isHidden = compact }
-        compactGrip.isHidden = !compact
-        compactGrip.toolTip = tr("拖动移动", "Drag to move")
-        mainButton.frame = compact ? NSRect(x: 6, y: 6, width: 48, height: 48)
-                                   : NSRect(x: 12, y: 12, width: 52, height: 52)
+        grip.isHidden = compact
+        contentView?.layer?.cornerRadius = compact ? 28 : 23
+        mainButton.frame = NSRect(x: pinnedRight ? size.width - 52 : 4, y: (size.height - 48)/2, width: 48, height: 48)
+        secondary.frame.origin.x = pinnedRight ? 12 : size.width - 50
+        grip.frame.origin.x = pinnedRight ? size.width - 214 : 64
         mainButton.layer?.cornerRadius = mainButton.frame.width / 2
-        collapse.frame.origin = compact ? NSPoint(x: 68, y: 14) : NSPoint(x: 294, y: 22)
-        let tip = compact ? tr("展开悬浮窗", "Expand") : tr("收起悬浮窗", "Collapse")
-        collapse.image = NSImage(systemSymbolName: compact ? "chevron.left" : "chevron.right", accessibilityDescription: tip)
-        collapse.toolTip = tip
-        collapse.setAccessibilityLabel(tip)
     }
 
     static func anchor(_ frame: NSRect, size: NSSize, screen: NSRect) -> NSPoint {
@@ -248,13 +230,17 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         }
     }
 
-    func render(_ state: PanelState, status: String, seconds: Int = 0, dji: Bool = false) {
+    func render(_ state: PanelState, status: String, seconds: Int = 0, canSubmit: Bool = false) {
         let changed = self.state != state
         self.state = state
-        if automatic, compact, changed || state == .check {
+        let sendVisible = state == .recording(true) && canSubmit
+        let layoutChanged = !secondary.isHidden != sendVisible
+        secondary.isHidden = !sendVisible
+        if changed || layoutChanged || state == .check {
             switch state {
             case .recording, .requested, .testing, .check, .blocked, .waiting: resize(compact: false)
-            default: break
+            default:
+                if layoutChanged || !automatic { resize(compact: false) }
             }
         }
         if changed || state == .check { scheduleIdle() }
@@ -265,14 +251,17 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         case .blocked, .waiting, .check: color = NSColor(srgbRed: 1, green: 0.77, blue: 0.35, alpha: 1)
         default: color = mint
         }
-        let action = state.display
+        var action = state.display
         heading.stringValue = action.title
         hint.stringValue = action.hint
         hint.font = .systemFont(ofSize: 12, weight: .medium)
         switch state {
         case .recording(let armed):
             heading.stringValue = "Codex  " + SessionClock.stamp(seconds)
-            hint.stringValue = armed ? tr("再按结束并尝试提交", "Tap to submit") : tr("再按停止，手动发送", "Stop · Send manually")
+            action.icon = "stop.fill"
+            action.hint = tr("仅停止，不发送", "Stop without sending")
+            hint.stringValue = sendVisible ? tr("停止或发送", "Stop or send") :
+                (armed ? tr("原按键可提交", "Repeat key to send") : tr("停止后手动发送", "Send manually"))
         case .blocked, .requested, .check:
             if state == .check { heading.stringValue = tr("请检查", "Check app") }
             hint.stringValue = status
@@ -286,12 +275,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         mainButton.contentTintColor = showMic ? nil : ink
         mainButton.image = showMic ? transmitter
             : NSImage(systemSymbolName: action.icon, accessibilityDescription: action.hint)
-        mainButton.toolTip = heading.stringValue + " · " + hint.stringValue
+        mainButton.toolTip = action.hint + tr(" · 拖动可移动", " · Drag to move")
         mainButton.setAccessibilityLabel(action.hint)
-        let tip = !dji ? tr("测试按键，不听写", "Test button without dictation") : tr("关闭 DJI 按键，不结束已开始的听写", "Disable DJI. Active dictation continues.")
-        secondary.image = NSImage(systemSymbolName: !dji ? "waveform" : "pause.fill",
-                                  accessibilityDescription: tip)
-        secondary.setAccessibilityLabel(tip)
-        secondary.toolTip = tip
     }
 }

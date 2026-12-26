@@ -30,7 +30,7 @@ struct PressFilter {
             return false
         }
         defer { down = nil }
-        guard let start = down, now - start < 0.8, now - last >= 0.35 else { return false }
+        guard let start = down, (0..<0.8).contains(now - start), now - last >= 0.35 else { return false }
         last = now
         return true
     }
@@ -57,14 +57,14 @@ enum Submit {
     }
 }
 
-// Codex exposes its empty contenteditable as one trailing newline in some builds.
+// A one-character draft cannot be distinguished from an editor newline without reading it.
 // Inspect counts and control names only, never read editor text.
 enum ComposerPolicy {
     static func canArm(count: Int?, controls: [String]) -> Bool {
-        guard let count, (0...1).contains(count) else { return false }
+        guard count == 0, controls.filter({ ["听写","Dictate","聽寫"].contains($0) }).count == 1 else { return false }
         let emptyActions = ["停止", "Stop", "开始新的语音聊天", "Start a new voice chat", "Start voice chat"]
         return controls.contains(where: emptyActions.contains) &&
-            !controls.contains(where: ["发送", "Send", "排队", "Queue", "提交", "Submit"].contains)
+            !controls.contains(where: ["发送", "傳送", "傳送訊息", "Send", "排队", "排隊", "Queue", "提交", "Submit"].contains)
     }
 
     static func canRecover(role: String) -> Bool {
@@ -78,8 +78,9 @@ enum ComposerPolicy {
            Submit.transcriptSwitch(labels[1]), Submit.toolbar([labels[0], labels[2], labels[3]]) {
             return 3
         }
-        let direct = labels.indices.filter { roles[$0] == "AXButton" && Submit.labels.contains(labels[$0]) }
-        return direct.count == 1 ? direct.first : nil
+        // Unknown extra controls may be independent Send actions. Never guess.
+        guard roles == ["AXButton"], Submit.labels.contains(labels[0]) else { return nil }
+        return 0
     }
 }
 
@@ -160,10 +161,11 @@ struct SessionClock {
     enum Phase: Equatable { case starting, active(Int), unavailable, ended, expired }
 
     mutating func sample(age: Double, toolbar: Bool) -> Phase {
-        if age >= 300 { return .expired }
+        guard age.isFinite, age >= 0, age < 300 else { return .expired }
+        if confirmedAt == nil && age >= 3 { return .unavailable }
         if !toolbar {
             if confirmedAt != nil { return .ended }
-            return age >= 3 ? .unavailable : .starting
+            return .starting
         }
         if confirmedAt == nil { confirmedAt = age }
         return .active(max(0, Int(age - (confirmedAt ?? age))))
@@ -213,9 +215,26 @@ enum CodexBinding {
         guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return false }
         for row in rows {
             guard let cmd = row["command"] as? String, let key = row["key"] as? String else { return false }
-            let parts = Set(key.lowercased().split(separator: "+").map(String.init))
-            if cmd.lowercased().contains("dictat") || (parts.contains("d") && parts.contains("shift")) { return false }
+            let compact = key.lowercased().filter { !$0.isWhitespace }
+            guard !compact.isEmpty else { return false }
+            let parts = Set(compact.split(separator: "+").map(String.init))
+            if cmd.lowercased().contains("dictat") || compact.contains("⇧d") || (parts.contains("d") && parts.contains("shift")) { return false }
         }
         return true
+    }
+}
+
+
+enum TextTarget {
+    static func allows(role: String?, subrole: String?, enabled: Bool?, editable: Bool?) -> Bool {
+        guard let role, ["AXTextArea", "AXTextField", "AXComboBox"].contains(role),
+              subrole != "AXSecureTextField", enabled != false else { return false }
+        return editable == true
+    }
+}
+
+enum SessionGuard {
+    static func valid(age: Double, confirmed: Bool, sameFocus: Bool, sameRoute: Bool) -> Bool {
+        sameFocus && sameRoute && age >= 0 && age < (confirmed ? 300 : 3)
     }
 }
