@@ -1,6 +1,168 @@
 import Foundation
-var filter = PressFilter()
 var count = 0
+var reads = 0
+for role: String? in [nil, "AXWindow", "AXDialog", "AXSheet"] {
+    for subrole: String? in [nil,"AXStandardWindow","AXDialog","AXSystemDialog","AXFloatingWindow"] {
+        for modal: Bool? in [true,false,nil] {
+            for sheet in [true,false] {
+                let valid = role == "AXWindow" && (subrole == nil || subrole == "AXStandardWindow") && modal != true && !sheet
+                check(ComposerWindow.allows(role:role,subrole:subrole,modal:modal,hasSheet:sheet) == valid)
+            }
+        }
+    }
+}
+var restored = RestoreGate()
+check(restored.sample(age:0.01,intact:true,empty:true) == .waiting)
+check(restored.sample(age:0.2,intact:true,empty:false) == .waiting)
+check(restored.sample(age:0.4,intact:true,empty:true) == .waiting)
+check(restored.sample(age:0.6,intact:true,empty:true) == .waiting)
+check(restored.sample(age:0.7,intact:true,empty:true) == .restored)
+for age in [Double.nan, -1, 3, 4, Double.infinity] {
+    var late = RestoreGate()
+    check(late.sample(age:age,intact:true,empty:true) == .uncertain)
+}
+for empty in [true,false] {
+    var changed = RestoreGate()
+    check(changed.sample(age:0.5,intact:false,empty:empty) == .uncertain)
+}
+for base in [UInt32(0), 12, UInt32.max] {
+    let start = InputCounts(keys:base,clicks:base)
+    for source: Trigger? in [nil,.receiver,.fn,.shortcut,.panel] {
+        for dk in UInt32(0)...3 {
+            for dc in UInt32(0)...3 {
+                let end = InputCounts(keys:base &+ dk,clicks:base &+ dc)
+                let result = start.interference(at:end,completing:source)
+                let typed = source == .shortcut ? dk != 1 : dk != 0
+                let clicked = source == .panel ? dc > 1 : dc != 0
+                check(result == (typed ? .editing : clicked ? .interaction : nil))
+                var gate = StopGate(submit:result == nil)
+                let first = gate.sample(elapsed:0.1,unchanged:true,stopped:true,count:8,sendReady:true)
+                check(first == (result == nil ? .wait : .manual))
+                check((gate.sample(elapsed:0.8,unchanged:true,stopped:true,count:8,sendReady:true) == .send) == (result == nil))
+            }
+        }
+    }
+}
+for id in ["com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty","dev.warp.Warp-Stable"] {
+    check(Route.terminal(id))
+}
+for id in ["com.openai.codex","com.google.antigravity","com.apple.TextEdit"] { check(!Route.terminal(id)) }
+let verifiedVersion = "26.1218.51550"
+let desktopOptions = "[desktop]\ncomposerEnterBehavior = \"enter\"\nfollowUpQueueMode = \"queue\"\n"
+check(CodexBinding.supportsAlternate(version: verifiedVersion, settings: desktopOptions))
+for invalid in ["", desktopOptions + desktopOptions, desktopOptions.replacingOccurrences(of:"[desktop]",with:"[other]"),
+                desktopOptions.replacingOccurrences(of:"\"queue\"",with:"\"steer\""),
+                desktopOptions.replacingOccurrences(of:"\"enter\"",with:"\"cmdAlways\""),
+                desktopOptions.replacingOccurrences(of:"\"enter\"",with:"\"cmdIfMultiline\""),
+                desktopOptions.replacingOccurrences(of:"followUp",with:"[other]\nfollowUp"),
+                desktopOptions + "followUpQueueMode = \"steer\"",
+                "doc = \"\"\"\n" + desktopOptions + "\"\"\""] {
+    check(!CodexBinding.supportsAlternate(version: verifiedVersion, settings: invalid))
+}
+check(!CodexBinding.supportsAlternate(version: nil, settings: desktopOptions))
+check(!CodexBinding.supportsAlternate(version: "unknown", settings: desktopOptions))
+check(CodexBinding.hasAlternateReturn(Data("[]".utf8)))
+check(CodexBinding.hasAlternateReturn(Data(#"[{"command":"other","key":"cmd+p"}]"#.utf8)))
+for bad in ["invalid","[{}]",#"[{"command":"composer.submit","key":"cmd+p"}]"#,
+            #"[{"command":"other","key":"CmdOrCtrl+Enter"}]"#,
+            #"[{"command":"other","key":"⌘↩"}]"#,#"[{"command":"other","key":"return"}]"#] {
+    check(!CodexBinding.hasAlternateReturn(Data(bad.utf8)))
+}
+for mode in BusyMode.allCases {
+    check(ComposerAction.send.intent(mode) == .send)
+    check(ComposerAction.queue.intent(mode) == (mode == .manual ? nil : mode == .steer ? .steer : .queue))
+    check(ComposerAction.steer.intent(mode) == (mode == .steer ? .steer : nil))
+}
+check(CodexBinding.hasPlainReturn(Data("[]".utf8)))
+check(!CodexBinding.hasPlainReturn(Data("invalid".utf8)))
+check(!CodexBinding.hasPlainReturn(Data(#"[{"command":"composer.submit","key":"cmd+enter"}]"#.utf8)))
+check(!CodexBinding.hasPlainReturn(Data(#"[{"command":"other","key":"Enter"}]"#.utf8)))
+check(CodexBinding.hasPlainReturn(Data(#"[{"command":"other","key":"cmd+shift+d"}]"#.utf8)))
+for enabled in [true, false] {
+    for count: Int? in [nil,-1,0,1,2,1000] {
+        let before = reads
+        let valid = StopGate.singleNewline(enabled:enabled,count:count) { reads += 1; return "\n" }
+        check(valid == (enabled && count == 1))
+        check(reads - before == (valid ? 1 : 0))
+    }
+}
+for unit: String? in [nil,"", " ", "\t","a","字","\u{200B}","\nX","\r\n","\n","\r"] {
+    let isBreak = StopGate.singleNewline(enabled:true,count:1) {unit}
+    check(isBreak == (unit == "\n" || unit == "\r"))
+    check((ComposerPolicy.manualReason(count:1,controls:["听写","停止"],newline:isBreak) == nil) == isBreak)
+}
+check(ComposerPolicy.manualReason(count:2,controls:["听写","停止"],newline:true) == .draft)
+check(ComposerPolicy.manualReason(count:1,controls:["听写","发送"],newline:true) == .controls)
+check(StopGate.validRow(["听写","发送"]))
+check(StopGate.validRow(["Dictate","Send"]))
+for labels in [["发送"],["听写"],["听写","发送","发送"],["听写","排队"],["听写","发送","停止听写"],["听写","取消听写","发送"]] {
+    check(!StopGate.validRow(labels))
+}
+for submit in [true,false] {
+    for same in [true,false] {
+        for stopped in [true,false] {
+            for ready in [true,false] {
+                for n: Int? in [nil,0,1,2,40] {
+                    var gate = StopGate(submit:submit)
+                    let first = gate.sample(elapsed:0.1,unchanged:same,stopped:stopped,count:n,sendReady:ready)
+                    check(first != .send)
+                    let decision = gate.sample(elapsed:0.7,unchanged:same,stopped:stopped,count:n,sendReady:ready)
+                    check((decision == .send) == (submit && same && stopped && ready && (n ?? 0) > 1))
+                    check(gate.sample(elapsed:5,unchanged:true,stopped:true,count:10,sendReady:true) == .cancel)
+                    check(gate.sample(elapsed:1,unchanged:true,stopped:true,count:10,sendReady:true) == .cancel)
+                }
+            }
+        }
+    }
+}
+for mode in BusyMode.allCases {
+    for (label, allowed) in [("排队",mode == .queue),("Queue",mode == .queue),("插队",mode == .steer),("Steer",mode == .steer),("引导",mode == .steer),("发送",true),("Send",true)] {
+        check(StopGate.validRow(["听写",label],mode: mode) == allowed)
+        check(!ComposerPolicy.canArm(count:0,controls:["听写","停止",label]))
+        check(!StopGate.validRow(["听写","发送",label],mode:mode))
+        check(!StopGate.validRow(["Dictate","Queue",label],mode:mode))
+        check(!StopGate.validRow(["Dictate","Steer",label],mode:mode))
+        check(!StopGate.validRow(["听写","停止听写",label],mode:mode))
+        check(!StopGate.validRow([label],mode:mode))
+    }
+}
+check(Submit.toolbar(["取消听写","停止听写","排队"]))
+check(Submit.toolbar(["Cancel dictation","Stop dictation","Steer"]))
+check(!Submit.toolbar(["Cancel dictation","Stop dictation","Submit"]))
+for controls in [["听写"], ["Dictate","Voice"], ["聽寫","語音"]] {
+    check(ComposerPolicy.canArm(count: 0, controls: controls))
+    check(ComposerPolicy.manualReason(count:1,controls:controls,newline:true) == nil)
+    for count: Int? in [nil, -1, 1, 2, 200] {
+        check(!ComposerPolicy.canArm(count:count,controls:controls))
+    }
+    for label in ["听写","Stop dictation","取消听写","完成听写并发送","Send","Queue","插队","Submit"] {
+        check(!ComposerPolicy.canArm(count:0,controls:controls+[label]))
+    }
+}
+for label in ["移除附件", "Remove attachment", "移除文件", "Remove image"] {
+    check(ComposerPolicy.manualReason(count:0,controls:["听写",label]) == .attachment)
+    check(!StopGate.validRow(["听写","发送",label]))
+}
+var changing = StopGate(submit:true)
+check(changing.sample(elapsed:0.1,unchanged:true,stopped:true,count:2,sendReady:true) == .wait)
+check(changing.sample(elapsed:0.6,unchanged:true,stopped:true,count:3,sendReady:true) == .wait)
+check(changing.sample(elapsed:1.3,unchanged:false,stopped:true,count:3,sendReady:true) == .cancel)
+check(changing.sample(elapsed:1.5,unchanged:true,stopped:true,count:3,sendReady:true) == .cancel)
+var probes = 0
+check(ComposerPolicy.waitForFocus({ probes += 1; return probes == 4 }, pause: {}))
+check(probes == 4)
+probes = 0
+check(!ComposerPolicy.waitForFocus({ probes += 1; return probes == 2 ? nil : false }, pause: {}))
+check(probes == 2)
+probes = 0
+check(!ComposerPolicy.waitForFocus({ probes += 1; return false }, pause: {}))
+check(probes == 9)
+check(ComposerPolicy.manualReason(count:nil, controls:[]) == .unknownCount)
+check(ComposerPolicy.manualReason(count:1, controls:["听写","停止"]) == .blankLine)
+check(ComposerPolicy.manualReason(count:2, controls:["听写","停止"]) == .draft)
+check(ComposerPolicy.manualReason(count:0, controls:["听写","开始语音聊天"]) == nil)
+check(ComposerPolicy.manualReason(count:0, controls:["听写","开始语音聊天","发送消息"]) == .controls)
+var filter = PressFilter()
 func check(_ result: Bool) {
     precondition(result, "failed test \(count + 1)")
     count += 1
@@ -13,10 +175,75 @@ check(!filter.accept(pressed: true, at: 1.2))
 check(!filter.accept(pressed: false, at: 1.25))
 check(!filter.accept(pressed: true, at: 2))
 check(!filter.accept(pressed: false, at: 3))
+for id in ["org.example.chat", "com.example.Writer", "com.openai.codex.other", "com.google.antigravity.beta"] {
+    let profile = NativeApp.buttons(for: id)!
+    check(!profile.canSubmit && !profile.allowsControlM)
+    check(profile.route.native == profile)
+    check(profile.matches(id, route: .controls(profile)))
+    check(!profile.matches(id, route: .codex))
+    check(!profile.matches(id + ".other", route: profile.route))
+    check(!profile.matches(id, route: .antigravity))
+    check(!profile.matches(id, route: .controls(.codex)))
+    for scoped in [true, false] {
+        check(Route.select(id, systemOnly: false, rule: .buttons, scoped: scoped) == .controls(profile))
+        check(Route.select(id, systemOnly: true, rule: .buttons, scoped: scoped) == .system)
+        check(Route.select(id, systemOnly: false, rule: .disabled, scoped: scoped) == .disabled)
+    }
+    check(AppRule.choices(for: id, systemOnly: false, saved: .inherit).contains(.buttons))
+    check(!AppRule.choices(for: id, systemOnly: false, saved: .inherit).contains(.antigravity))
+}
+for id in ["", " ", "com.apple.Terminal", "com.googlecode.iterm2", "io.github.roanpy.MicRelay", "com.openai.codex", "com.google.antigravity", "a/b"] {
+    check(NativeApp.buttons(for: id) == nil)
+    check(Route.select(id, systemOnly: false, rule: .buttons, scoped: true) == .disabled)
+}
+check(NativeApp.antigravity.allowsControlM && !NativeApp.codex.allowsControlM)
+check(!NativeApp.codex.matches(NativeApp.codex.rawValue, route: .controls(.codex)))
+for app in NativeApp.presets {
+    check(app.route.native == app)
+    check(app.matches(app.rawValue, route: app.route))
+    check(!app.matches(nil, route: app.route))
+    check(!app.matches(app.rawValue + ".helper", route: app.route))
+    check(!app.matches(app.rawValue, route: .system))
+    check(app.canSubmit == (app == .codex))
+}
+check(Route.disabled.native == nil && Route.system.native == nil)
+check(!NativeApp.antigravity.matches(NativeApp.codex.rawValue, route: .antigravity))
+for text in ["Start voice chat", "Mute microphone", "Send", "Voice mode", "Stop", "Ctrl+M", "Terminal (Ctrl+M)", "Start dictation (Ctrl+Enter)"] {
+    check(VoiceControl.match(text) == nil)
+}
+check(VoiceControl.match("Start dictation") == .init(action: .start, shortcut: false))
+check(VoiceControl.match("Stop voice input", help: "Ctrl + M") == .init(action: .stop, shortcut: true))
+check(VoiceControl.match("Stop dictation", help: "Ctrl+Enter")?.shortcut == false)
+check(VoiceControl.match("开始听写（⌃M）") == .init(action: .start, shortcut: true))
+check(VoiceControl.match("停止语音输入 (Ctrl+M)") == .init(action: .stop, shortcut: true))
+for action in [VoiceControl.start, .stop, nil] {
+    check(VoiceControl.next(session: false, current: action, age: 0) == (action == .start ? .start : nil))
+    check(VoiceControl.next(session: true, current: action, age: 2) == (action == .stop ? .stop : nil))
+    for age in [-1.0, 0.79, 300, Double.nan] {
+        check(VoiceControl.next(session: true, current: action, age: age) == nil)
+    }
+}
+var manualStop = ManualStopGate()
+check(manualStop.sample(age: 0.1, sameFocus: true, control: .stop) == .waiting)
+check(manualStop.sample(age: 0.2, sameFocus: true, control: .start) == .waiting)
+check(manualStop.sample(age: 0.4, sameFocus: true, control: nil) == .waiting)
+check(manualStop.sample(age: 0.6, sameFocus: true, control: .start) == .waiting)
+check(manualStop.sample(age: 0.9, sameFocus: true, control: .start) == .stopped)
+check(manualStop.sample(age: 1, sameFocus: false, control: .start) == .unknown)
+check(manualStop.sample(age: 5, sameFocus: true, control: .start) == .unknown)
+
 check(Route.select("com.openai.codex", systemOnly: false) == .codex)
 check(Route.select("com.openai.codex", systemOnly: true) == .system)
 check(Route.select("com.google.antigravity", systemOnly: false) == .system)
 check(Route.select(nil, systemOnly: false) == .system)
+for id in [nil, "", "com.example.editor", "com.google.antigravity", "com.apple.Terminal", "com.openai.codex.extra"] as [String?] {
+    check(Route.select(id, systemOnly: false, scoped: true) == .disabled)
+    check(Route.select(id, systemOnly: false, rule: .system, scoped: true) == ((id ?? "").isEmpty ? .disabled : .system))
+}
+check(Route.select("com.openai.codex", systemOnly: false, scoped: true) == .codex)
+check(Route.select("com.openai.codex", systemOnly: false, rule: .disabled, scoped: true) == .disabled)
+check(Route.select("com.google.antigravity", systemOnly: false, rule: .antigravity, scoped: true) == .antigravity)
+check(Route.select("other", systemOnly: false, rule: .antigravity, scoped: true) == .disabled)
 check(!Submit.labels.contains("发送"))
 check(!Submit.labels.contains("Send"))
 check(Submit.labels.contains("Finish dictation and submit"))
@@ -67,6 +294,11 @@ for option in [false,true] {
         }
     }
 }
+for mask in [0x100010, 0x800000] {
+    let stored: [String: Any] = ["type": "modifier", "parameters": [NSNumber(value: mask), NSNumber(value: ~UInt64(mask))]]
+    check(FnBinding.check(usage: 0, enabled: true, type: "modifier", params: FnBinding.parameters(stored)) == (mask == 0x800000 ? .occupied : .free))
+}
+check(FnBinding.parameters(["type": "modifier", "parameters": [NSNumber(value: UInt64.max)]]) == nil)
 check(FnBinding.check(usage: 3, enabled: true, type: "modifier", params: [0x800000]) == .occupied)
 check(FnBinding.check(usage: 0, enabled: true, type: "modifier", params: [0x800000]) == .occupied)
 check(FnBinding.check(usage: 0, enabled: true, type: "standard", params: [0,42,0]) == .free)
@@ -109,6 +341,13 @@ check(a.accept(pressed: false, at: 10.1))
 check(!a.accept(pressed: true, at: 11))
 a = PressFilter()
 check(!a.accept(pressed: false, at: 11.1))
+for armed in [true, false] {
+    check(ComposerPolicy.recording(strict: false, stop: true, start: false, armed: armed) == .recording(false))
+    check(ComposerPolicy.recording(strict: false, stop: false, start: false, armed: armed) == nil)
+    check(ComposerPolicy.recording(strict: true, stop: true, start: true, armed: armed) == nil)
+    check(ComposerPolicy.recording(strict: true, stop: true, start: false, armed: armed) == .recording(armed))
+}
+check(!ComposerPolicy.stopLabels.contains("停止") && !ComposerPolicy.stopLabels.contains("Send"))
 var clock = SessionClock()
 check(clock.sample(age: 0, toolbar: false) == .starting)
 check(clock.sample(age: 2.99, toolbar: false) == .starting)
@@ -138,6 +377,16 @@ for same in [false,true] {
 check(Route.select("com.google.antigravity", systemOnly: false, rule: .antigravity) == .antigravity)
 check(Route.select("com.google.antigravity", systemOnly: true, rule: .antigravity) == .system)
 check(Route.select("com.example.terminal", systemOnly: false, rule: .antigravity) == .system)
+for standard in [true,false] {
+    for enabled in [true,false] {
+        for focused in [true,false] {
+            for stop in [true,false] {
+                let method = CodexStart.choose(defaultBinding: standard, enabled: enabled, sameFocus: focused, stopping: stop)
+                check(method == (enabled && focused && !stop ? (standard ? .shortcut : .button) : .reject))
+            }
+        }
+    }
+}
 check(CodexBinding.unchanged(Data("[]".utf8)))
 check(!CodexBinding.unchanged(Data("invalid".utf8)))
 check(!CodexBinding.unchanged(Data(#"[{"command":"composer.toggleDictation","key":"ctrl+k"}]"#.utf8)))
@@ -194,7 +443,7 @@ for age in [-1,0,0.8,2.99,3.0,4.2,299.99,300,Double.infinity,Double.nan] {
         }
     }
 }
-for key in ["Cmd + Shift + D","Cmd+Shift+D","⇧D","⌘⇧D",""] {
+for key in ["Cmd + Shift + D","Cmd+Shift+D","⇧D","⌘⇧D","⇧⌘D",""] {
     let data = try! JSONSerialization.data(withJSONObject:[["key":key,"command":"other"]])
     check(!CodexBinding.unchanged(data))
 }
@@ -206,4 +455,140 @@ for late in [3.0,4.2,299] {
 var inverted = PressFilter()
 check(!inverted.accept(pressed:true,at:3))
 check(!inverted.accept(pressed:false,at:2))
+// Fixed targets never fall back to the wrong front app.
+let codexID = NativeApp.codex.rawValue
+for locked in [false, true] {
+    for valid in [false, true] {
+        for inProgress in [true, false] {
+            for instances in 0...3 {
+                for front in [nil, codexID, "org.example.Other"] {
+                    let result = TargetDecision.resolve(fixed: codexID, front: front, enabled: true, running: instances,
+                                                        pinned: locked, pinValid: valid, session: inProgress)
+                    if locked && !valid { check(result == .unavailable) }
+                    else if front == codexID { check(result == .current) }
+                    else if inProgress { check(result == .unavailable) }
+                    else if instances == 0 { check(result == (locked ? .unavailable : .launch)) }
+                    else { check(result == (instances == 1 || locked ? .activate : .selectWindow)) }
+                    check(TargetDecision.resolve(fixed: codexID, front: front, enabled: false, running: instances,
+                                                 pinned: locked, pinValid: valid, session: inProgress) == .unavailable)
+                }
+            }
+        }
+    }
+}
+check(TargetDecision.resolve(fixed: nil, front: "org.example.App", enabled: true, running: 0,
+                             pinned: false, pinValid: false, session: false) == .current)
+check(TargetDecision.resolve(fixed:"com.apple.Terminal", front: nil, enabled: true, running: 1,
+                             pinned:false, pinValid:false, session:false) == .unavailable)
+
+for timing in [Delivery.confirm, .five, .ten] {
+    for action in [ComposerAction.send, .queue, .steer] {
+        let gate = ReviewGate(delivery: timing, count: 4, action: action, now: 100)
+        for bad in [Double.nan, 99.9, 101, 140, Double.infinity] {
+            var test = gate
+            check(test.sample(now: bad, count: 4, action: action, sameButton: true, modifiersClear: true) == .cancel)
+            check(test.sample(now: 100.3, count: 4, action: action, sameButton: true, modifiersClear: true) == .cancel)
+        }
+        for replacement in [nil, ComposerAction.send, .queue, .steer] where replacement != action {
+            var test = gate
+            check(test.sample(now: 100.3, count: 4, action: replacement, sameButton: true, modifiersClear: true) == .cancel)
+        }
+        for n in [nil, 0, 1, 3, 5, 10] {
+            var test = gate
+            check(test.sample(now: 100.3, count: n, action: action, sameButton: true, modifiersClear: true) == .cancel)
+        }
+        var gone = gate
+        check(gone.sample(now: 100.2, count: 4, action: action, sameButton: false, modifiersClear: true) == .cancel)
+        var active = gate
+        for tick in 1..<Int(timing.seconds * 4) {
+            check(active.sample(now: 100 + Double(tick) * 0.25, count: 4, action: action, sameButton: true, modifiersClear: true) == .wait)
+        }
+        var modified = active
+        check(modified.sample(now: active.deadline, count: 4, action: action, sameButton: true, modifiersClear: false) == .cancel)
+        check(active.sample(now: active.deadline, count: 4, action: action, sameButton: true, modifiersClear: true) == (timing == .confirm ? .cancel : .send))
+        check(active.sample(now: active.deadline + 0.1, count: 4, action: action, sameButton: true, modifiersClear: true) == .cancel)
+        var accepted = gate
+        check(accepted.confirm(at: 100.2) == (timing == .confirm))
+        check(!accepted.confirm(at: 100.21))
+        check(accepted.sample(now: 100.3, count: 4, action: action, sameButton: true, modifiersClear: false) == .wait)
+        check(accepted.sample(now: 100.5, count: 4, action: action, sameButton: true, modifiersClear: true) == (timing == .confirm ? .send : .wait))
+    }
+}
+let manualExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/manual.json")))
+check(manualExample.rules[NativeApp.codex.rawValue] == AppRule.nativeButton.rawValue)
+check(manualExample.rules[NativeApp.antigravity.rawValue] == AppRule.antigravity.rawValue)
+check(manualExample.rules["com.apple.TextEdit"] == AppRule.system.rawValue)
+let portable = try RuleFile(["org.example.App": "buttons", NativeApp.antigravity.rawValue: "antigravity", codexID: "system"])
+let exported = try portable.data()
+let imported = try RuleFile(data: exported)
+check(portable.rules == imported.rules)
+for badID in ["com.apple.Terminal", "io.github.roanpy.MicRelay", "a..b", "", "org.command/exec", ".test", "A\nB.C", "noDots", "org.app;open"] {
+    check((try? RuleFile([badID: "system"])) == nil)
+}
+for corrupt in [[:], [codexID:"buttons"], [codexID:"inherit"], ["org.app":"antigravity"], ["org.app":"script"],
+                [NativeApp.antigravity.rawValue:"buttons"], Dictionary(uniqueKeysWithValues: (0...100).map { ("org.\($0)","disabled") })] {
+    check((try? RuleFile(corrupt)) == nil)
+}
+for raw in [#"{"format":"MicRelay/1","rules":{"com.app":"system"},"submit":true}"#,
+            #"{"format":"MicRelay/2","rules":{"com.app":"system"}}"#,
+            #"{"format":"MicRelay/1","rules":{"com.app":"system","com.other":{}}}"#,
+            #"{"format":"MicRelay/1","rules":{"com.app":"system"},"fixedApp":"com.other"}"#,
+            "[]", String(repeating: " ", count: RuleFile.limit) + String(decoding: exported, as: UTF8.self)] {
+    check((try? RuleFile(data: Data(raw.utf8))) == nil)
+}
+func checkRuleMerge() {
+    let id = "io.github.roanpy.MicRelay.test." + UUID().uuidString
+    let suite = UserDefaults(suiteName: id)!
+    defer { suite.removePersistentDomain(forName: id) }
+    suite.set(["org.other":"disabled"], forKey: "appRules")
+    suite.set("org.pinned", forKey: "fixedApp")
+    for toggle in [true,false] {
+        suite.set(toggle, forKey: "submit")
+        imported.apply(to: suite)
+        check(suite.bool(forKey: "submit") == toggle && suite.string(forKey: "fixedApp") == "org.pinned")
+        check(suite.dictionary(forKey: "appRules")?["org.other"] as? String == "disabled")
+        check(suite.dictionary(forKey: "appRules")?["org.example.App"] as? String == "buttons")
+        check(suite.object(forKey: "shortcut") == nil && suite.object(forKey: "enabled") == nil)
+    }
+}
+checkRuleMerge()
+for command in ConversationCommand.names {
+    check(ConversationCommand.index(["New Window",command], enabled:[true,true]) == 1)
+    check(ConversationCommand.index([command], enabled:[false]) == nil)
+    check(ConversationCommand.index([command,"New Chat"], enabled:[true,false]) == nil)
+    check(ConversationCommand.index([command], enabled:[]) == nil)
+    check(ConversationCommand.index([command + "…"], enabled:[true]) == nil)
+}
+for unknown in ["New Window", "Send", "New", "Start voice chat", "New Project", "New Tab"] {
+    check(ConversationCommand.index([unknown], enabled: [true]) == nil)
+}
+func checkDevices() {
+    let id = "io.github.roanpy.MicRelay.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: id)!
+    defer { defaults.removePersistentDomain(forName: id) }
+    check(ReceiverProfile.configured(defaults) == .mini)
+    defaults.set(true, forKey: "legacy")
+    check(ReceiverProfile.configured(defaults) == .experimental)
+    defaults.set("unknown", forKey: "receiverProfile")
+    check(ReceiverProfile.configured(defaults) == nil)
+    for profile in ReceiverProfile.supported {
+        defaults.set(profile.id, forKey: "receiverProfile")
+        check(ReceiverProfile.configured(defaults) == profile)
+        check(profile.vendor == 0x2ca3 && [0x4008,0x4011].contains(profile.product))
+        check(profile.collection == 1 && profile.page == 0x0c && profile.usage == 0xe9)
+    }
+}
+checkDevices()
+for host in NativeApp.presets {
+    check(Route.select(host.rawValue, systemOnly: false, rule: .nativeButton, scoped: true) == host.route)
+    check(Route.select(host.rawValue, systemOnly: true, rule: .nativeButton, scoped: true) == .system)
+    check((try? RuleFile([host.rawValue: "nativeButton"])) != nil)
+}
+check((try? RuleFile(["org.other": "nativeButton"])) == nil)
+check(Route.select("org.other", systemOnly: false, rule: .nativeButton) == .disabled)
+var held = ReviewGate(delivery: .confirm, count: 3, action: .send, now: 100)
+check(held.confirm(at: 100.01))
+check(held.sample(now:100.8, count:3, action:.send, sameButton:true, modifiersClear:false) == .wait)
+check(held.sample(now:101.1, count:3, action:.send, sameButton:true, modifiersClear:true) == .cancel)
+check(!held.confirm(at:101.2))
 print("\(count) checks passed")

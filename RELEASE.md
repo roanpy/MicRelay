@@ -1,56 +1,44 @@
-# MicRelay 1.3.1
+# MicRelay 0.9.4 Beta · Build 28
 
 **临时签名，未经 Apple 公证。macOS 可能阻止打开。**
-
 **Ad hoc signed. Not notarized by Apple. macOS may block this build.**
 
 macOS 14+ · Apple Silicon / Intel · MIT
 
-## 1.3.1 修复与兼容性
+## 用同一个按键开始和结束听写
 
-- 仅在可编辑输入框字符数明确为 0 时允许自动提交。单字符草稿、重复发送动作、焦点变化、权限失效和迟到的听写工具栏均不会自动提交。部分客户端空行也会计为 1 个字符，此时请手动发送。
-- 加强密码框、只读控件、改键和超时检查。不会模拟回车或数字键盘 Enter 发送消息。
-- 仅提供 macOS 通用安装包。Windows 键盘接 Mac 时可选自定义组合键。暂无 Windows 原生版。
+- 双击 Fn、短按 DJI Mic Mini 2 配对键，或使用自定义快捷键。跟随前台应用，也可固定目标或临时锁定窗口。
+- 在 Codex 的空白输入框使用。默认手动发送。可开启停止后自动发送，选择再按确认、倒计时或核对后立即提交。忙时另选手动、排队或插队引导。其他应用保持手动发送。
+- 如果只显示排队，插队快捷键仅适用于已核实的 Codex 桌面版 26.1218.51550 及相应回车配置。看到「已请求插队」请先检查对话，程序不会补发。
+- 新浮窗保留毛套和声波灯。背景跟随系统外观，在「设置 → 高级」调节不透明度，默认 88%。macOS「降低透明度」优先。
 
-## 更简单的语音控制
+## Start and stop with the same trigger
 
-- 菜单保留语音控制、悬浮按钮、设置和退出。取消“启用语音控制”可暂停 MicRelay 的全部触发方式，释放接收器和快捷键，恢复时沿用原设置。正在进行的听写请在原应用结束。
-- 空闲时只显示一个可拖动的麦克风。识别到 Codex 听写后显示计时和停止按钮。方块只请求停止，不发送。用悬浮按钮开始、已开启自动提交且符合条件时，点纸飞机才会尝试提交。
-- 在“常用”设置快捷键、双击 Fn、DJI 按键、Codex 提交、登录启动和悬浮按钮。在“高级”选择应用规则与接收器，测试按键或检查权限。
-- 无需外接麦克风。DJI 按键、双击 Fn 和自动提交默认关闭，升级保留已有选择。
+- Double-tap Fn, tap the DJI Mic Mini 2 link button once or assign a shortcut. Follow the active app, pick a destination or lock a window.
+- Start with an empty Codex composer. Sending is off by default. Opt in to confirm with another press, use a countdown or submit after checks. Choose Manual, Queue or Steer separately for busy conversations. Other apps require manual submission.
+- When only Queue is visible, the alternate steering shortcut requires Codex desktop 26.1218.51550 and verified Enter settings. Check the conversation after “Steer requested”. MicRelay never retries.
+- A new floating microphone shows a textured windscreen and waveform. Adjust the background under Settings → Advanced → Panel opacity. The default is 88%. macOS Reduce Transparency takes priority.
 
-## 1.3.1 fixes and compatibility
+## 安装和校验 / Installation
 
-- Automatic submission requires a writable editor and a confirmed zero character count. A single character, competing send actions, changed focus, revoked permissions or a late toolbar prevent automatic submission. If the editor counts a blank line as one character, send manually.
-- Improved checks for secure and read-only fields, key overrides and timeouts. No Return or keypad Enter is synthesized to send.
-- macOS only. Use a custom shortcut with a PC keyboard on Mac. No Windows installer.
+这是独立测试版，保留原有 1.x 发布记录。下载 DMG 和同名校验文件，在同一目录运行下方命令。退出并备份旧版，将应用拖入应用程序目录。请只运行一个副本。更新后可能需要重新授予辅助功能和输入监控权限。旧版偏好会保留，先检查自动发送和忙时设置。
 
-## Simpler voice controls
-
-- Four menu actions control activation, visibility, settings and quitting. Turn off voice control to release the receiver and shortcut without losing preferences. Finish ongoing dictation in its original app.
-- Drag the idle microphone to move it. Confirmed Codex sessions show a timer and a stop button. The square only requests a stop. The paper plane requests submission for eligible sessions started from the floating button with submission enabled.
-- General contains shortcuts, double Fn, DJI control, Codex submission, login and the floating button. Advanced contains app rules, device selection, button testing and permission checks.
-- No external mic is required. DJI control, double Fn and submission default to off. Existing choices are preserved.
-
-## 安装与校验 / Installation
-
-下载 DMG 和校验文件后运行下方命令。请先退出并备份旧版。若系统拦截，请审查源码后在本机构建。升级后可能需要重新授权。
-
-Download the DMG and checksum together. Run the command below in the download folder. Quit and back up your previous copy first. If blocked, review the source and build locally. macOS may ask for permissions again.
+This beta shares preferences with earlier releases. Download the DMG and checksum to one directory. Run the command below, quit and back up the previous copy, then drag MicRelay into Applications. Run one copy only. Recheck auto-send and busy settings. macOS may require Accessibility and Input Monitoring again.
 
 ```sh
-shasum -a 256 -c MicRelay-1.3.1-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.4-beta-build28-universal.dmg.sha256
 ```
+
+## 测试范围 / Verification
+
+Build 27 在 Codex 26.1218.51550 上用 Fn 和 DJI 分别验证了普通发送和忙时插队，每种组合各一次。Build 28 更新了悬浮窗和请求反馈。控件恢复无法证明服务端送达。实体 Intel Mac、Antigravity 原生听写和长期稳定性仍待验证。
+
+Build 27 passed one live idle send and one busy steering test with each trigger on Codex 26.1218.51550. Build 28 updates the panel and request feedback. Editor restoration cannot prove delivery. Physical Intel Macs, native Antigravity dictation and long-term reliability remain unverified.
+
+[兼容性与验收 / Compatibility and test coverage](https://github.com/roanpy/MicRelay/blob/v0.9.4-beta.28/docs/COMPATIBILITY.md)
+
+## SHA-256
 
 ```text
-f40462a0231ffac3d77e2717d4863bcb68fe49aa58a807ff0df1bf29adda278f  MicRelay-1.3.1-universal.dmg
+2410376c0882cdd02a232013a282646fcd6ea6b74f976fdd8058bde25608a1b9  MicRelay-0.9.4-beta-build28-universal.dmg
 ```
-
-## 验证范围 / Verification
-
-- arm64 原生与 x86_64（Rosetta）分别通过 581 项逻辑检查、中英文界面和 7 种独立 AppKit 控件测试。已在 Apple Silicon 上从 DMG 安装启动，并解压验证旧版备份。
-- Native arm64 and x86_64 under Rosetta each passed 581 policy checks, bilingual UI tests and seven isolated AppKit controls. Installed from the DMG on Apple Silicon and verified the extracted rollback copy.
-- 未实测实体 Intel Mac、Windows 键盘、真人按键、实时语音、Codex 真实发送或 Antigravity 原生听写。
-- Physical Intel hardware, PC keyboards, physical gestures, live speech, Codex delivery and native Antigravity dictation remain unverified.
-
-[兼容性与复测步骤 / Compatibility and test instructions](https://github.com/roanpy/MicRelay/blob/v1.3.1/docs/COMPATIBILITY.md)

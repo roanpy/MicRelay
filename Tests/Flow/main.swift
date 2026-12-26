@@ -1,0 +1,233 @@
+import Cocoa
+
+// The test build of Dictation only sees its own synthetic child. No real host,
+// microphone, transcript, keyboard listener or global event dispatch is used.
+#if SYNTHETIC_INPUT
+// Isolate the synthetic editor from the user's mouse and keyboard. OS-level
+// delivery to the child and the exact received event flags are still tested.
+enum FixtureInput {
+    static var keyCount: UInt32 = 0
+    static var clickCount: UInt32 = 0
+    static var modifiers: CGEventFlags = []
+    static func counterForEventType(_ state: CGEventSourceStateID, eventType: CGEventType) -> UInt32 {
+        eventType == .keyDown ? keyCount : eventType == .leftMouseDown ? clickCount : 0
+    }
+    static func flagsState(_ state: CGEventSourceStateID) -> CGEventFlags { modifiers }
+}
+#endif
+
+var fixtureProcess: Process?
+var fixtureHost = NativeApp.codex
+var fixtureAllowsAlternate = false
+let scenario = CommandLine.arguments.last!
+if CommandLine.arguments.contains("--fixture") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let panel = NSPanel(contentRect: NSRect(x: 10, y: 80, width: 310, height: 120),
+                        styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXStandardWindow"))
+    panel.alphaValue = 0.02
+    panel.ignoresMouseEvents = true
+    let group = NSView(frame: panel.contentView!.bounds)
+    group.setAccessibilityElement(true)
+    group.setAccessibilityRole(.group)
+    panel.contentView!.addSubview(group)
+    let editor = NSTextView(frame: NSRect(x: 2, y: 52, width: 270, height: 60))
+    editor.string = ["draft","alternateDraft"].contains(scenario) ? "x" : "\n"
+    group.addSubview(editor)
+    final class Fixture: NSObject {
+        var n = [0,0,0,0,0]
+        let editor: NSTextView
+        let group: NSView
+        let mode: String
+        init(_ editor: NSTextView, _ group: NSView, _ mode: String) {
+            self.editor = editor
+            self.group = group
+            self.mode = mode
+        }
+        func buttons(_ names: [String]) {
+            for v in group.subviews where v is NSButton { v.removeFromSuperview() }
+            for (i,name) in names.enumerated() {
+                let button = NSButton(title: "", target: self, action: #selector(clicked))
+                button.frame = NSRect(x: i * 80, y: 4, width: 74, height: 30)
+                button.setAccessibilityLabel(name)
+                button.tag = i
+                group.addSubview(button)
+            }
+        }
+        @objc func clicked(_ sender: NSButton) {
+            if sender.tag == 0 && n[0] == 0 { start() }
+            else if sender.tag == 0 && ["custom","agButton"].contains(mode) { stop() }
+            else { n[3] += 1; clear() }
+        }
+        func start() {
+            n[0] += 1
+            if ["ag","agButton","custom"].contains(mode) {
+                buttons(["Stop voice input (Ctrl+M)", "Send"])
+            } else { buttons(["Cancel dictation","Stop dictation","Send"]) }
+            editor.string = "synthetic"
+        }
+        func stop() {
+            n[1] += 1
+            if mode == "wave" { return }
+            if ["ag","agButton","custom"].contains(mode) {
+                buttons(["Start voice input (Ctrl+M)", "Send"])
+                return
+            }
+            let label = mode == "queue" || mode == "wrong" || mode.hasPrefix("alternate") ? "Queue" : mode == "steer" ? "Steer" : "Send"
+            buttons(mode == "ambiguous" ? ["Dictate","Send","Queue"] : ["Dictate",label])
+            if mode == "mutation" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.editor.string = "changed" }
+            }
+        }
+        func clear() {
+            if mode == "no-receipt" || mode == "alternateNoReceipt" { return }
+            editor.string = "\n"
+            buttons(["Dictate"])
+        }
+        func key(_ event: NSEvent) -> NSEvent? {
+            switch event.keyCode {
+            case 2 where mode != "codexButton" && event.modifierFlags.contains([.command,.shift]): start()
+            case 46 where event.modifierFlags.contains(.control) && mode == "ag":
+                if n[0] == 0 { start() } else { stop() }
+            case 53 where mode != "ag" && mode != "custom": stop()
+            case 36:
+                let flags = event.modifierFlags.intersection([.command,.shift,.option,.control,.function])
+                if flags == .command { n[4] += 1 }
+                else if flags.isEmpty { n[2] += 1 }
+                else { n[2] += 100 }
+                clear()
+            default: return event
+            }
+            return nil
+        }
+    }
+    let fixture = Fixture(editor, group, scenario)
+    fixture.buttons(["ag","agButton","custom"].contains(scenario) ? ["Start voice input (Ctrl+M)", "Send"] : ["Dictate"])
+    _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: fixture.key)
+    if scenario == "windows" {
+        let second = NSPanel(contentRect: NSRect(x: 10, y: 80, width: 310, height: 120),
+                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        second.alphaValue = 0.02
+        second.ignoresMouseEvents = true
+        second.orderFrontRegardless()
+    }
+    panel.orderFrontRegardless()
+    panel.makeFirstResponder(editor)
+    DispatchQueue.global().async {
+        _ = FileHandle.standardInput.readData(ofLength: 1)
+        DispatchQueue.main.async {
+            print(fixture.n.map(String.init).joined(separator: ","))
+            exit(0)
+        }
+    }
+    _ = Timer.scheduledTimer(withTimeInterval: 21, repeats: false) { _ in exit(4) }
+    app.run()
+    exit(0)
+}
+
+guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); exit(2) }
+@MainActor func run(_ name: String) throws -> Bool {
+    #if SYNTHETIC_INPUT
+    FixtureInput.modifiers = []
+    #endif
+    let child = Process(), output = Pipe(), control = Pipe()
+    child.standardOutput = output
+    child.standardInput = control
+    child.executableURL = Bundle.main.executableURL!
+    child.arguments = ["--fixture", name]
+    try child.run()
+    fixtureProcess = child
+    fixtureHost = ["ag","agButton"].contains(name) ? .antigravity : name == "custom" ? NativeApp.buttons(for: "org.example.Writer")! : .codex
+    func ready(_ focus: Focus?) -> Bool {
+        fixtureHost == .codex ? focus?.hasDictate == true : focus?.voiceControl()?.match.action == .start
+    }
+    defer { fixtureProcess = nil; if child.isRunning { child.terminate() } }
+    let voice = Dictation()
+    for _ in 0..<25 {
+        Thread.sleep(forTimeInterval: 0.08)
+        if ready(Focus.current()) { break }
+    }
+    guard let focus = Focus.current(), focus.pid == child.processIdentifier, ready(focus) else {
+        print(name, "fixture unavailable")
+        return false
+    }
+    if name == "windows" || name == "single" {
+        guard let app = NSRunningApplication(processIdentifier: focus.pid) else { print("fixture app unavailable"); return false }
+        let lock = WindowLock(app: app, window: focus.window)
+        let ok = lock.valid && lock.matches(focus) && !lock.matches(nil) &&
+            !lock.matches(Focus(pid: focus.pid, window: focus.editor, editor: focus.editor)) &&
+            TargetRouter.uniqueWindow(focus) == (name == "single")
+        control.fileHandleForWriting.write(Data([1]))
+        child.waitUntilExit()
+        print(name, "lock and window count", ok ? "PASS" : "FAIL")
+        return ok
+    }
+    fixtureAllowsAlternate = name.hasPrefix("alternate")
+    let trigger: Trigger = ["alternateDJI","queue","confirm","draft"].contains(name) ? .receiver : .fn
+    let auto = name != "manual"
+    let timing: Delivery = ["confirm","alternateConfirm"].contains(name) ? .confirm : name == "ten" ? .ten :
+        ["five","mutation","cancel"].contains(name) ? .five : .immediate
+    let busy: BusyMode = name == "queue" ? .queue : ["steer","wrong"].contains(name) || name.hasPrefix("alternate") && name != "alternateManual" ? .steer : .manual
+    let first = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
+                              expected: focus, startOnly: true, viaButton: ["agButton","codexButton"].contains(name))
+    Thread.sleep(forTimeInterval: 0.95)
+    // Match the app's bounded startup observation. Never resend the shortcut.
+    let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+    var active = voice.activeState()
+    while first.accepted && active == nil && voice.retainsFocus && ProcessInfo.processInfo.systemUptime < deadline {
+        Thread.sleep(forTimeInterval: 0.1)
+        active = voice.activeState()
+    }
+    guard first.accepted, active != nil else {
+        print(name, "start failed", first.message, focus.plainWindow, focus.recordingToolbar)
+        return false
+    }
+    let stop = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger)
+    guard stop.accepted, voice.stopping else { print(name, "stop failed", stop.message); return false }
+    #if SYNTHETIC_INPUT
+    if name == "alternateClick" { FixtureInput.clickCount &+= 1 }
+    if name == "alternateKey" { FixtureInput.keyCount &+= 1 }
+    if name == "alternateModifier" { FixtureInput.modifiers = .maskShift }
+    #endif
+    let start = ProcessInfo.processInfo.systemUptime
+    var result: TriggerResult?
+    var reviewed = false
+    var elapsed = 0.0
+    for _ in 0..<105 {
+        Thread.sleep(forTimeInterval: 0.15)
+        result = voice.checkStop(auto: auto, mode: busy, delivery: timing)
+        if let review = voice.review, !reviewed {
+            reviewed = true
+            if name == "cancel" { voice.reset(); break }
+            if name == "alternateConfirm" && review.action != .steer { break }
+            if timing == .confirm && !voice.confirmReview(source: trigger) { break }
+            guard review.delivery == timing else { break }
+        }
+        if voice.awaitingReceipt && elapsed == 0 { elapsed = ProcessInfo.processInfo.systemUptime - start }
+        if result != nil { break }
+    }
+    for _ in 0..<3 { if voice.checkStop(auto: auto, mode: busy, delivery: timing) != nil { return false } }
+    control.fileHandleForWriting.write(Data([1]))
+    child.waitUntilExit()
+    let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let expected: StopPhase? = ["send","five","ten","confirm"].contains(name) ? .returned :
+        ["manual","ag","custom","agButton","codexButton"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm"].contains(name) ? .steered :
+        name == "no-receipt" ? .sendRequested : name == "alternateNoReceipt" ? .steerRequested : nil
+    let events = name.hasPrefix("alternate") && expected != nil ? "1,1,0,0,1" :
+        expected == .returned || expected == .sendRequested ? "1,1,1,0,0" :
+        expected == .queued || expected == .steered ? "1,1,0,1,0" : "1,1,0,0,0"
+    let ok = counts == events && expected == result?.phase && (timing == .immediate || reviewed) &&
+        (name != "five" && name != "ten" || elapsed >= timing.seconds + 0.45) && !voice.observing
+    print(name, counts, result?.message ?? "cancelled", ok ? "PASS" : "FAIL")
+    fflush(stdout)
+    return ok
+}
+var cases = ["alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","single","windows","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
+#if SYNTHETIC_INPUT
+print("Synthetic input counters + isolated AppKit child")
+cases += ["alternateClick","alternateKey","alternateModifier"]
+#endif
+try MainActor.assumeIsolated { for name in cases { if try !run(name) { exit(1) } } }
+print(cases.count, "isolated flows passed")

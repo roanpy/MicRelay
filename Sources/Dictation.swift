@@ -1,5 +1,11 @@
 import Cocoa
 
+#if FLOW_TEST && SYNTHETIC_INPUT
+private typealias SessionInputSource = FixtureInput
+#else
+private typealias SessionInputSource = CGEventSource
+#endif
+
 private func attr(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
@@ -15,17 +21,69 @@ private func children(_ root: AXUIElement) -> [AXUIElement] {
     attr(root, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 
+enum DictationKey {
+    // Build both halves before dispatch. No global post, delay or second attempt.
+    static func events(escape: Bool = false) -> [CGEvent]? {
+        make(code: escape ? 53 : 2, flags: escape ? [] : [.maskCommand, .maskShift])
+    }
+
+    static func antigravityEvents() -> [CGEvent]? { make(code: 46, flags: .maskControl) }
+
+    static func sendEvents(steering: Bool = false) -> [CGEvent]? {
+        make(code: 36, flags: steering ? .maskCommand : [])
+    }
+
+    static func canSteer(_ pid: pid_t) -> Bool {
+        #if FLOW_TEST
+        return fixtureProcess?.processIdentifier == pid && fixtureAllowsAlternate
+        #else
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              app.bundleIdentifier == NativeApp.codex.rawValue, let url = app.bundleURL,
+              let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any] else { return false }
+        return CodexBinding.alternateAvailable(version: info["CFBundleShortVersionString"] as? String)
+        #endif
+    }
+
+    private static func make(code: CGKeyCode, flags: CGEventFlags) -> [CGEvent]? {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return nil }
+        down.flags = flags
+        up.flags = down.flags
+        return [down, up]
+    }
+}
+
+private enum VoiceTarget {
+    static var front: (processIdentifier: pid_t, bundleIdentifier: String?)? {
+        #if FLOW_TEST
+        guard let child = fixtureProcess, child.isRunning else { return nil }
+        return (child.processIdentifier, fixtureHost.rawValue)
+        #else
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        return (app.processIdentifier, app.bundleIdentifier)
+        #endif
+    }
+}
+
 struct Focus: Equatable {
     let pid: pid_t
     let window, editor: AXUIElement
 
     static func current() -> Focus? {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        guard let pid = VoiceTarget.front?.processIdentifier else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
+        #if FLOW_TEST
+        guard let window = (attr(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { candidate in
+                  children(candidate).contains { attr($0, kAXRoleAttribute) as? String == "AXGroup" }
+              }),
+              let group = children(window).first(where: { attr($0, kAXRoleAttribute) as? String == "AXGroup" }),
+              let editor = children(group).first else { return nil }
+        #else
         guard let window = element(app, kAXFocusedWindowAttribute),
               let editor = element(app, kAXFocusedUIElementAttribute),
               attr(editor, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return nil }
+        #endif
         return Focus(pid: pid, window: window, editor: editor)
     }
 
@@ -45,33 +103,128 @@ struct Focus: Equatable {
 
     // Electron may expose a read-only transcript while recording. Only use
     // recognized Codex controls in that state, never the system key fallback.
-    var codexEditor: Bool {
+    var composerTextArea: Bool {
         attr(editor, kAXRoleAttribute) as? String == "AXTextArea" &&
         attr(editor, kAXSubroleAttribute) as? String != "AXSecureTextField" &&
         attr(editor, kAXEnabledAttribute) as? Bool != false
     }
 
-    private var controls: [String] {
-        guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
-              let parent = element(editor, kAXParentAttribute) else { return [] }
-        return children(parent).compactMap {
-            guard attr($0, kAXRoleAttribute) as? String == "AXButton" else { return nil }
-            return attr($0, kAXDescriptionAttribute) as? String
+    private static func label(_ button: AXUIElement) -> String {
+        let description = attr(button, kAXDescriptionAttribute) as? String ?? ""
+        return description.isEmpty ? (attr(button, kAXTitleAttribute) as? String ?? "") : description
+    }
+
+    // Read only buttons beside this editor. Electron may wrap them again when
+    // switching between streaming, transcribing and ready states.
+    private var composerButtons: [AXUIElement] { buttonsBesideEditor(allowField: false) }
+
+    private var editableField: Bool {
+        attr(editor, kAXRoleAttribute) as? String == "AXTextField" && acceptsDictation
+    }
+
+    private func buttonsBesideEditor(allowField: Bool) -> [AXUIElement] {
+        guard composerTextArea || (allowField && editableField), let parent = element(editor, kAXParentAttribute) else { return [] }
+        var level = children(parent)
+        guard level.count <= 16, level.contains(where: { CFEqual($0,editor) }) else { return [] }
+        var result: [AXUIElement] = []
+        var remaining = 48
+        for depth in 0...2 {
+            remaining -= level.count
+            guard remaining >= 0 else { return [] }
+            var next: [AXUIElement] = []
+            for node in level {
+                switch attr(node, kAXRoleAttribute) as? String {
+                case "AXTextArea", "AXTextField": if !CFEqual(node,editor) { return [] }
+                case "AXButton": result.append(node)
+                case "AXGroup":
+                    if depth < 2 { next += children(node) }
+                default: break
+                }
+            }
+            level = next
         }
+        return result
+    }
+
+    private var controls: [String] { composerButtons.map(Self.label) }
+
+    // No search for another editor after starting. Only tolerate focus on an
+    // ancestor of this very same editor, in the original window and process.
+    func ancestorFocused(_ current: Focus) -> Bool {
+        guard current.pid == pid, CFEqual(window,current.window),
+              ComposerPolicy.canRecover(role: attr(current.editor,kAXRoleAttribute) as? String ?? "") else { return false }
+        var node = editor
+        for _ in 0..<14 {
+            guard let parent = element(node,kAXParentAttribute) else { break }
+            if CFEqual(parent,current.editor) { return true }
+            if CFEqual(parent,window) { break }
+            node = parent
+        }
+        return false
     }
 
     var hasDictate: Bool {
         controls.contains(where: ["听写", "Dictate", "聽寫"].contains)
     }
 
-    var canArm: Bool {
-        ComposerPolicy.canArm(count: attr(editor, kAXNumberOfCharactersAttribute) as? Int, controls: controls)
+    // Ignore only one explicitly disabled Send. Unknown state, duplicate
+    // submit controls and pending follow-up actions must remain blockers.
+    private var idleControls: [String] {
+        let buttons = composerButtons
+        var labels = buttons.map(Self.label)
+        let actions = labels.indices.filter { ComposerAction(labels[$0]) != nil }
+        if actions.count == 1, let i = actions.first, ComposerAction(labels[i]) == .send,
+           attr(buttons[i], kAXEnabledAttribute) as? Bool == false {
+            labels.remove(at: i)
+        }
+        return labels
+    }
+
+    var hasEmptyControls: Bool { ComposerPolicy.canArm(count: 0, controls: idleControls) }
+
+    var characterCount: Int? { attr(editor, kAXNumberOfCharactersAttribute) as? Int }
+
+    // Only requested for an opted-in Codex start reporting exactly one UTF-16 unit.
+    // Never request AXValue, a selection, or the entire editor.
+    func singleLineBreak(enabled: Bool) -> Bool {
+        guard enabled, composerTextArea, acceptsDictation else { return false }
+        return StopGate.singleNewline(enabled: enabled, count: characterCount) {
+            var unit = CFRange(location: 0, length: 1)
+            guard let parameter = AXValueCreate(.cfRange, &unit) else { return nil }
+            var value: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(editor, kAXStringForRangeParameterizedAttribute as CFString,
+                    parameter, &value) == .success else { return nil }
+            return value as? String
+        }
+    }
+
+    func startReason(enabled: Bool) -> ManualReason? {
+        guard enabled else { return .disabled }
+        guard acceptsDictation else { return .editor }
+        let count = characterCount
+        let newline = count == 1 && singleLineBreak(enabled: enabled)
+        let buttons = idleControls
+        if let reason = ComposerPolicy.manualReason(count: count, controls: buttons, newline: newline) {
+            return reason
+        }
+        guard buttons == idleControls else { return .controls }
+        guard count == characterCount else { return .draft }
+        return nil
     }
 
     // Electron can leave focus on the web area while a response streams.
     // Only recover from page focus, never from another editor, sheet or window.
     func composer() -> Focus? {
-        if hasDictate || dictationSend() != nil { return self }
+        if hasDictate || dictationSend() != nil || stopControl() != nil { return self }
+        // An already focused composer can briefly lack its adjacent controls.
+        // Only retry discovery on this exact editor, never the action.
+        if composerTextArea {
+            let ready = ComposerPolicy.waitForFocus({
+                guard Focus.current() == self else { return nil }
+                return hasDictate || dictationSend() != nil || stopControl() != nil
+            }, pause: { Thread.sleep(forTimeInterval: 0.02) })
+            return ready ? self : nil
+        }
         guard ComposerPolicy.canRecover(role: attr(editor, kAXRoleAttribute) as? String ?? "")
         else { return nil }
         let deadline = ProcessInfo.processInfo.systemUptime + 0.9
@@ -83,7 +236,7 @@ struct Focus: Equatable {
             if role == "AXSheet" || role == "AXDialog" { return nil }
             if role == "AXTextArea" {
                 let candidate = Focus(pid: pid, window: window, editor: node)
-                if candidate.hasDictate || candidate.dictationSend() != nil {
+                if candidate.hasDictate || candidate.dictationSend() != nil || candidate.stopControl() != nil {
                     guard match == nil else { return nil }
                     match = candidate
                 }
@@ -95,41 +248,58 @@ struct Focus: Equatable {
         return match
     }
 
-    func restoreFocus() -> Bool {
-        if Focus.current() == self { return true }
-        guard let current = Focus.current(), current.pid == pid, CFEqual(current.window, window),
+    func restoreFocus(from origin: Focus) -> Bool {
+        guard let current = Focus.current() else { return false }
+        if current == self { return true }
+        guard current == origin, current.pid == pid, CFEqual(current.window, window),
               ComposerPolicy.canRecover(role: attr(current.editor, kAXRoleAttribute) as? String ?? ""),
               AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
         else { return false }
-        return Focus.current() == self
+        // Request focus once. Never resend a shortcut or acquire a different editor.
+        return ComposerPolicy.waitForFocus({
+            guard let latest = Focus.current() else { return nil }
+            if latest == self { return true }
+            return latest == origin ? false : nil
+        }, pause: { Thread.sleep(forTimeInterval: 0.02) })
     }
 
-    // Match only the immediate sibling toolbar of this focused composer.
+    // Accept only the exact action sequence adjacent to one editor. Some
+    // versions expose the toolbar directly, others wrap it in one or two groups.
     func dictationSend() -> AXUIElement? {
         guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
               let parent = element(editor, kAXParentAttribute) else { return nil }
         let row = children(parent)
-        guard row.count == 2, CFEqual(row[0], editor),
-              attr(row[1], kAXRoleAttribute) as? String == "AXGroup" else { return nil }
-        let nodes = children(row[1])
+        guard (2...5).contains(row.count), CFEqual(row[0], editor) else { return nil }
+        var nodes = Array(row.dropFirst())
+        for _ in 0..<2 {
+            var flattened: [AXUIElement] = []
+            for node in nodes {
+                if attr(node,kAXRoleAttribute) as? String == "AXGroup" {
+                    let group = children(node)
+                    guard !group.isEmpty else { return nil }
+                    flattened += group
+                } else { flattened.append(node) }
+                guard flattened.count <= 4 else { return nil }
+            }
+            nodes = flattened
+        }
+        guard (1...4).contains(nodes.count) else { return nil }
         let roles = nodes.map { attr($0, kAXRoleAttribute) as? String ?? "" }
-        let labels = nodes.map { attr($0, kAXDescriptionAttribute) as? String ?? "" }
+        guard roles.allSatisfy({ $0 == "AXButton" || $0 == "AXCheckBox" }) else { return nil }
+        let labels = nodes.map(Self.label)
         guard let index = ComposerPolicy.sendIndex(roles: roles, labels: labels) else { return nil }
         return nodes[index]
     }
 
-    // Search only the editor row and one adjacent button group. Never press a
-    // generic microphone, voice call, send button or a terminal shortcut.
+    // Some versions nest the stop button inside a second group while a
+    // response streams. Restrict this lookup to stop-only labels.
+    func stopControl() -> AXUIElement? {
+        let matches = composerButtons.filter { ComposerPolicy.stopLabels.contains(Self.label($0)) }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     func dictationButton(labels: Set<String>) -> AXUIElement? {
-        guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
-              let parent = element(editor, kAXParentAttribute) else { return nil }
-        let row = children(parent)
-        guard row.count <= 16, row.filter({ attr($0, kAXRoleAttribute) as? String == "AXTextArea" }).count == 1 else { return nil }
-        let groups = row.filter { attr($0, kAXRoleAttribute) as? String == "AXGroup" }
-        let buttons = (row + groups.flatMap(children)).filter {
-            attr($0, kAXRoleAttribute) as? String == "AXButton" &&
-            labels.contains(attr($0, kAXDescriptionAttribute) as? String ?? "")
-        }
+        let buttons = composerButtons.filter { labels.contains(Self.label($0)) }
         return buttons.count == 1 ? buttons.first : nil
     }
 
@@ -140,87 +310,450 @@ struct Focus: Equatable {
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }
 
-    func submit(start: Double) -> Bool {
-        let age = ProcessInfo.processInfo.systemUptime - start
-        guard let send = dictationSend(),
-              Submit.allowed(enabled: true, sameFocus: self == Focus.current(), age: age, matches: 1),
-              attr(send, kAXEnabledAttribute) as? Bool == true,
-              let confirmed = dictationSend(), CFEqual(send, confirmed),
-              attr(confirmed, kAXEnabledAttribute) as? Bool == true,
-              codexEditor, Focus.current() == self,
-              ProcessInfo.processInfo.systemUptime - start < 300
-        else { return false }
-        return AXUIElementPerformAction(send, kAXPressAction as CFString) == .success
+    var plainWindow: Bool {
+        ComposerWindow.allows(role:attr(window,kAXRoleAttribute) as? String,
+                              subrole:attr(window,kAXSubroleAttribute) as? String,
+                              modal:attr(window,kAXModalAttribute) as? Bool,
+                              hasSheet:children(window).contains {
+                                  ["AXSheet","AXDialog"].contains(attr($0,kAXRoleAttribute) as? String ?? "")
+                              })
+    }
+
+    func current(in app: NativeApp) -> Bool {
+        VoiceTarget.front?.bundleIdentifier == app.rawValue &&
+            plainWindow && (composerTextArea || (app != .codex && editableField)) && Focus.current() == self
+    }
+
+    var sameCodex: Bool { current(in: .codex) }
+
+    func voiceControl() -> (button: AXUIElement, match: VoiceControl.Match)? {
+        var candidate: (AXUIElement, VoiceControl.Match)?
+        let buttons = buttonsBesideEditor(allowField: true)
+        let actions = buttons.compactMap { ComposerAction(Self.label($0)) }
+        for button in buttons {
+            guard let match = VoiceControl.match(Self.label(button), help: attr(button, kAXHelpAttribute) as? String ?? "") else { continue }
+            guard candidate == nil, attr(button, kAXEnabledAttribute) as? Bool == true else { return nil }
+            // A terminal may interpret Control-M as Return. Require a distinct
+            // Send sibling even when the control advertises the shortcut.
+            candidate = (button, .init(action: match.action, shortcut: match.shortcut && actions == [.send]))
+        }
+        return candidate
+    }
+
+    func performVoiceAction(_ expected: VoiceControl, in app: NativeApp, viaButton: Bool) -> Bool {
+        guard app != .codex, let first = voiceControl(), first.match.action == expected,
+              acceptsDictation, current(in: app),
+              let verified = voiceControl(), first.match == verified.match,
+              CFEqual(first.button, verified.button), current(in: app) else { return false }
+        if !viaButton && app.allowsControlM && first.match.shortcut {
+            guard let keys = DictationKey.antigravityEvents() else { return false }
+            for key in keys { key.postToPid(pid) }
+            return true
+        }
+        return AXUIElementPerformAction(verified.button, kAXPressAction as CFString) == .success
+    }
+
+    var recordingToolbar: Bool {
+        !hasDictate && (dictationSend() != nil || stopControl() != nil)
+    }
+
+    var stopped: Bool {
+        acceptsDictation && hasDictate && stopControl() == nil && dictationSend() == nil
+    }
+
+    // This is only consulted *after* a verified dictation session and ESC.
+    // A generic send button in an arbitrary window cannot initiate a send.
+    func finishedAction() -> (button: AXUIElement, kind: ComposerAction)? {
+        guard stopped else { return nil }
+        let buttons = composerButtons
+        let labels = buttons.map(Self.label)
+        guard let kind = ComposerAction.unique(labels),
+              let index = labels.firstIndex(where: { ComposerAction($0) == kind }),
+              attr(buttons[index], kAXEnabledAttribute) as? Bool == true else { return nil }
+        return (buttons[index], kind)
+    }
+
+    func finishedSend(mode: BusyMode = .manual) -> AXUIElement? {
+        guard let action = finishedAction(), action.kind.allowed(mode) else { return nil }
+        return action.button
     }
 }
 
 enum TriggerResult {
     case requested(String)
     case rejected(String)
+    case feedback(StopPhase)
+    var phase: StopPhase? { if case .feedback(let phase) = self { return phase }; return nil }
     var message: String {
-        switch self { case .requested(let message), .rejected(let message): return message }
+        switch self {
+        case .requested(let message), .rejected(let message): return message
+        case .feedback(let phase): return phase.title + " · " + phase.detail
+        }
     }
-    var accepted: Bool { if case .requested = self { return true }; return false }
+    var accepted: Bool {
+        switch self {
+        case .requested: return true
+        case .feedback(let phase): return phase != .uncertain
+        case .rejected: return false
+        }
+    }
 }
 
 @MainActor
 final class Dictation {
-    private var observed: (focus: Focus, start: Double, armed: Bool, confirmed: Bool)?
-    func reset() { observed = nil }
+    private struct Session {
+        let app: NativeApp
+        let focus: Focus
+        let start: Double
+        var reason: ManualReason?
+        var confirmed = false
+        let input: InputCounts
+        var viaButton = false
+    }
+    private var observed: Session?
+    var sessionApp: NativeApp? { observed?.app }
+    private struct ManualStop {
+        let app: NativeApp
+        let focus: Focus
+        let start: Double
+        var gate = ManualStopGate()
+    }
+    private var manualStop: ManualStop?
+    var manualReason: ManualReason? { observed?.reason }
+    private struct Pending {
+        let focus: Focus
+        let started: Double
+        let escaped: Double
+        let reason: ManualReason?
+        var clicks: UInt32
+        var gate: StopGate
+        var keys: UInt32
+        var review: ReviewGate?
+        var send: AXUIElement?
+        var action: ComposerAction?
+        var intent: ComposerAction?
+        var triedFocus = false
+        var pressed: Double?
+        var restore = RestoreGate()
+    }
+    private var pending: Pending?
+    var review: ReviewGate? { pending?.pressed == nil ? pending?.review : nil }
+
+    // No direct dispatch here. The next observation must repeat every final check.
+    func confirmReview(source: Trigger) -> Bool {
+        guard var task = pending, task.pressed == nil, var gate = task.review,
+              gate.confirm(at: ProcessInfo.processInfo.systemUptime) else { return false }
+        let snapshot = Self.input
+        guard InputCounts(keys: task.keys, clicks: task.clicks).interference(at: snapshot, completing: source) == nil else { return false }
+        task.keys = snapshot.keys
+        task.clicks = snapshot.clicks
+        task.review = gate
+        pending = task
+        return true
+    }
+
+    var awaitingReceipt: Bool { pending?.pressed != nil }
+    var dispatchedPhase: StopPhase? {
+        guard let pending, pending.pressed != nil else { return nil }
+        return .dispatched(pending.intent)
+    }
+    var stopping: Bool { pending != nil || manualStop != nil }
+    func reset() { observed = nil; pending = nil; manualStop = nil }
 
     // Only inspect the toolbar of a session started here. Never fetch transcript text.
-    var observing: Bool { observed != nil }
+    var observing: Bool { observed != nil || stopping }
     var retainsFocus: Bool {
         guard let observed else { return false }
-        return observed.focus == Focus.current()
+        guard let current = Focus.current() else { return false }
+        guard VoiceTarget.front?.bundleIdentifier == observed.app.rawValue else { return false }
+        return observed.focus == current || (observed.app == .codex && observed.focus.ancestorFocused(current))
     }
     func activeState() -> PanelState? {
-        guard let observed, AXIsProcessTrusted(), observed.focus == Focus.current(),
-              observed.focus.codexEditor, observed.focus.dictationSend() != nil,
+        guard let observed, AXIsProcessTrusted(), retainsFocus,
+              observed.focus.plainWindow,
               SessionGuard.valid(age: ProcessInfo.processInfo.systemUptime - observed.start,
-                                 confirmed: observed.confirmed, sameFocus: observed.focus == Focus.current(),
+                                 confirmed: observed.confirmed, sameFocus: retainsFocus,
                                  sameRoute: true) else { return nil }
-        self.observed?.confirmed = true
-        let armed = observed.armed
-        return .recording(armed)
-    }
-
-    // A stop click must never fall through to submission or restart dictation.
-    func finishPanel(submit: Bool) -> TriggerResult {
-        defer { reset() }
-        let failure = TriggerResult.rejected(tr("请在 Codex 中确认", "Check Codex manually"))
-        guard let observed, observed.confirmed, AXIsProcessTrusted(), observed.focus == Focus.current(),
-              observed.focus.codexEditor, observed.focus.dictationSend() != nil else { return failure }
-        if submit {
-            guard observed.armed, observed.focus.submit(start: observed.start) else { return failure }
-            return .requested(tr("已请求提交", "Submit requested"))
+        if observed.app != .codex {
+            guard observed.focus.voiceControl()?.match.action == .stop, retainsFocus else { return nil }
+            self.observed?.confirmed = true
+            return .recording(false)
         }
-        let stop: Set<String> = ["Stop dictation", "停止听写", "停止聽寫"]
-        guard let button = observed.focus.dictationButton(labels: stop),
-              observed.focus.invoke(button, labels: stop) else { return failure }
-        return .requested(tr("停止请求 · 手动发送", "Stop · Send manually"))
+        guard observed.focus.composerTextArea else { return nil }
+        if observed.reason == nil { self.observed?.reason = observed.input.interference(at: Self.input) }
+        let strict = observed.focus.dictationSend() != nil
+        guard let state = ComposerPolicy.recording(strict: strict,
+                stop: !strict && observed.focus.stopControl() != nil,
+                start: observed.focus.hasDictate, armed: self.observed?.reason == nil),
+              retainsFocus else { return nil }
+        self.observed?.confirmed = true
+        if !strict && self.observed?.reason == nil { self.observed?.reason = .toolbar }
+        return state
     }
 
-    func trigger(target: pid_t, route: Route, autoSend: Bool) -> TriggerResult {
+    static var input: InputCounts {
+        InputCounts(keys: SessionInputSource.counterForEventType(.hidSystemState, eventType: .keyDown), clicks: clicks)
+    }
+
+    private static var clicks: UInt32 {
+        SessionInputSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+        &+ SessionInputSource.counterForEventType(.combinedSessionState, eventType: .rightMouseDown)
+        &+ SessionInputSource.counterForEventType(.combinedSessionState, eventType: .otherMouseDown)
+    }
+
+    private func requestStop(_ focus: Focus, start: Double, reason: ManualReason?, baseline: InputCounts? = nil, source: Trigger? = nil) -> TriggerResult {
+        guard !stopping, AXIsProcessTrusted(), let keys = DictationKey.events(escape: true),
+              focus.recordingToolbar, focus.sameCodex else { return .rejected(tr("请在 Codex 中停止", "Stop in Codex")) }
+        let now = ProcessInfo.processInfo.systemUptime
+        let strict = focus.dictationSend() != nil
+        guard focus.sameCodex else { return .rejected(tr("焦点已变", "Focus changed")) }
+        // One snapshot closes the recording interval and opens the stop interval.
+        let snapshot = Self.input
+        let block = reason ?? baseline?.interference(at:snapshot, completing:source)
+        let allow = baseline != nil && block == nil && strict && now-start >= 0.8 && now-start < 300
+        pending = Pending(focus: focus, started: start, escaped: now, reason: block,
+                          clicks: snapshot.clicks, gate: StopGate(submit: allow), keys: snapshot.keys)
+        observed = nil
+        for key in keys { key.postToPid(focus.pid) }
+        return .requested(tr("Esc · 正在确认停止", "Esc · Checking stop"))
+    }
+
+    // Called from a short-lived main-loop timer. A timer tick alone never authorizes Return.
+    func checkStop(auto: Bool, mode: BusyMode, delivery: Delivery) -> TriggerResult? {
+        if var stop = manualStop {
+            let same = AXIsProcessTrusted() && stop.focus.current(in: stop.app)
+            let control = same && stop.focus.acceptsDictation ? stop.focus.voiceControl()?.match.action : nil
+            let outcome = stop.gate.sample(age: ProcessInfo.processInfo.systemUptime - stop.start,
+                                           sameFocus: same && stop.focus.current(in: stop.app), control: control)
+            switch outcome {
+            case .waiting: manualStop = stop; return nil
+            case .stopped: manualStop = nil; return .feedback(.manual)
+            case .unknown:
+                manualStop = nil
+                return .rejected(tr("未确认停止，请检查原窗口", "Check stop in original window"))
+            }
+        }
+        guard var task = pending else { return nil }
+        let focus = task.focus
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now-task.escaped
+        func withinWindow() -> Bool {
+            let stamp = ProcessInfo.processInfo.systemUptime
+            return stamp - task.started < 300 && (task.review?.fresh(stamp) ?? (stamp - task.escaped < 5))
+        }
+        func modifiersClear() -> Bool {
+            SessionInputSource.flagsState(.combinedSessionState).intersection(
+                [.maskCommand,.maskControl,.maskAlternate,.maskShift,.maskSecondaryFn]).isEmpty
+        }
+        func fail(_ message: String) -> TriggerResult {
+            pending = nil
+            return .rejected(message)
+        }
+        let keys = SessionInputSource.counterForEventType(.hidSystemState, eventType: .keyDown)
+        let intact = AXIsProcessTrusted() && task.clicks == Self.clicks && task.keys == keys &&
+            (!task.gate.submit || auto) && VoiceTarget.front?.bundleIdentifier == NativeApp.codex.rawValue
+        if let pressed = task.pressed {
+            // Never retry. A cleared composer is a UI acknowledgement, not a server receipt.
+            let same = intact && focus.sameCodex
+            let empty = same && focus.stopped && focus.hasEmptyControls &&
+                focus.startReason(enabled:auto) == nil && focus.sameCodex
+            let unchanged = same && Self.input == InputCounts(keys:task.keys, clicks:task.clicks)
+            switch task.restore.sample(age:ProcessInfo.processInfo.systemUptime-pressed, intact:unchanged, empty:empty) {
+            case .waiting: pending = task; return nil
+            case .uncertain: pending = nil; return .feedback(.dispatched(task.intent))
+            case .restored: break
+            }
+            pending = nil
+            switch task.intent {
+            case .queue: return .feedback(.queued)
+            case .steer: return .feedback(.steered)
+            default: return .feedback(.returned)
+            }
+        }
+        guard intact else { return fail(tr("输入或权限已变，未发送", "Input changed · Not sent")) }
+        guard let current = Focus.current() else {
+            if task.review == nil && elapsed < 0.5 {
+                task.gate = StopGate(submit: task.gate.submit)
+                pending = task
+                return nil
+            }
+            return fail(tr("焦点不可用，未发送", "No focus · Not sent"))
+        }
+        if current != focus {
+            guard task.review == nil, elapsed < 2, focus.plainWindow, focus.ancestorFocused(current) else {
+                return fail(tr("焦点已变，未发送", "Focus changed · Not sent"))
+            }
+            if !task.triedFocus && elapsed >= 0.35 && focus.stopped && task.gate.submit {
+                task.triedFocus = true
+                _ = focus.restoreFocus(from: current)
+            }
+            task.gate = StopGate(submit: task.gate.submit)
+            pending = task
+            return nil
+        }
+        guard focus.plainWindow else { return fail(tr("窗口已变，未发送", "Window changed")) }
+        let stopped = focus.stopped
+        let count = stopped && task.gate.submit ? focus.characterCount : nil
+        let action = stopped && task.gate.submit ? focus.finishedAction() : nil
+        let intent = action?.kind.intent(mode)
+        if let kind = action?.kind, intent == nil {
+            return fail(kind == .queue ? tr("忙时未排队，文字保留", "Busy · Not queued") :
+                                        tr("忙时未插队，文字保留", "Busy · Not steered"))
+        }
+        let send = action?.button
+        if let review = task.review {
+            guard review.delivery == delivery, let previous = task.send, let send, CFEqual(previous, send),
+                  review.count == count, review.action == intent, stopped, focus.sameCodex,
+                  now - task.started < 300 else { return fail(tr("内容或操作已变，未发送", "Changed · Not sent")) }
+        }
+        if let previous = task.send, let send {
+            guard task.action == action?.kind, task.intent == intent else { return fail(tr("操作已变，未发送", "Action changed · Not sent")) }
+            if !CFEqual(previous, send) {
+                // A remounted button must independently pass the entire stability period.
+                task.gate = StopGate(submit: task.gate.submit)
+            }
+        }
+        if let action { task.action = action.kind; task.intent = intent; task.send = action.button }
+        let result: StopGate.Outcome
+        if var review = task.review {
+            result = review.sample(now: now, count: count, action: intent, sameButton: true,
+                                   modifiersClear: modifiersClear())
+            if result == .cancel { return fail(tr("确认已取消，未发送", "Cancelled · Not sent")) }
+            task.review = review
+        } else {
+            result = task.gate.sample(elapsed: elapsed, unchanged: now-task.started < 300,
+                                      stopped: stopped, count: count, sendReady: send != nil)
+        }
+        if result == .wait { pending = task; return nil }
+        pending = nil
+        switch result {
+        case .manual:
+            let result = tr("已停止 · ", "Stopped · ") + (task.reason?.message ?? tr("手动发送", "Send manually"))
+            return task.reason == .disabled ? .feedback(.manual) : .rejected(result)
+        case .send:
+            guard let count, count > 1, let send, let confirmed = focus.finishedAction(),
+                  confirmed.kind == task.action, let intent, intent == task.intent,
+                  confirmed.kind.intent(mode) == intent, CFEqual(send,confirmed.button),
+                  focus.characterCount == count, AXIsProcessTrusted(), focus.sameCodex,
+                  task.clicks == Self.clicks, keys == SessionInputSource.counterForEventType(.hidSystemState, eventType: .keyDown),
+                  withinWindow(),
+                  ProcessInfo.processInfo.systemUptime - task.started < 300 else {
+                return fail(tr("发送前状态变化，未发送", "State changed · Not sent"))
+            }
+            let alternate = confirmed.kind == .queue && intent == .steer
+            if alternate && !DictationKey.canSteer(focus.pid) {
+                return fail(tr("插队快捷键未核实，未发送", "Check steer shortcut"))
+            }
+            if task.review == nil && delivery != .immediate {
+                task.review = ReviewGate(delivery: delivery, count: count, action: intent,
+                                         now: ProcessInfo.processInfo.systemUptime)
+                pending = task
+                return nil
+            }
+            guard modifiersClear() else { return fail(tr("修饰键未松开，未发送", "Release modifiers")) }
+            if confirmed.kind == .send || alternate {
+                // Dispatch only to this Codex process. No global key or AXPress fallback.
+                guard alternate || CodexBinding.returnAvailable else {
+                    return fail(tr("回车设置待核对，未发送", "Check Return binding"))
+                }
+                guard let events = DictationKey.sendEvents(steering: alternate),
+                      let final = focus.finishedAction(), final.kind == confirmed.kind, CFEqual(final.button,confirmed.button),
+                      focus.characterCount == count, focus.sameCodex, modifiersClear(),
+                      task.clicks == Self.clicks,
+                      keys == SessionInputSource.counterForEventType(.hidSystemState,eventType:.keyDown),
+                      withinWindow() else {
+                    return fail(tr("输入状态变化，未发送", "Input changed · Not sent"))
+                }
+                for event in events { event.postToPid(focus.pid) }
+            } else if AXUIElementPerformAction(confirmed.button,kAXPressAction as CFString) != .success {
+                pending = nil
+                return .feedback(.uncertain)
+            }
+            task.pressed = ProcessInfo.processInfo.systemUptime
+            pending = task
+            return nil
+        case .cancel, .wait:
+            if !stopped { return fail(tr("未确认停止，请检查波形", "Check recording")) }
+            if (count ?? 0) <= 1 { return fail(tr("未确认转写，未发送", "No transcript · Not sent")) }
+            if action == nil { return fail(tr("未找到唯一发送键", "No unique Send")) }
+            return fail(tr("转写未稳定，未发送", "Text changing · Not sent"))
+        }
+    }
+
+    private func controlDictation(_ focus: Focus, in app: NativeApp, viaButton: Bool = false) -> TriggerResult {
+        let now = ProcessInfo.processInfo.systemUptime
+        let age = observed.map { now - $0.start } ?? 0
+        let control = focus.voiceControl()?.match.action
+        guard let action = VoiceControl.next(session: observed != nil, current: control, age: age),
+              focus.performVoiceAction(action, in: app, viaButton: observed?.viaButton ?? viaButton) else {
+            reset()
+            return .rejected(tr("请检查原窗口的听写状态", "Check dictation in the app"))
+        }
+        switch action {
+        case .start:
+            observed = Session(app: app, focus: focus, start: now, reason: .disabled, input: Self.input, viaButton: viaButton)
+            return .requested(tr("等待听写 · 手动发送", "Starting · Send manually"))
+        case .stop:
+            observed = nil
+            manualStop = ManualStop(app: app, focus: focus, start: now)
+            return .requested(tr("正在确认停止", "Checking stop"))
+        }
+    }
+
+    func finishPanel(submit: Bool) -> TriggerResult {
+        if let observed, observed.app != .codex {
+            guard !submit, observed.confirmed, AXIsProcessTrusted(), observed.focus.current(in: observed.app) else {
+                return .rejected(tr("请在原窗口手动结束", "Finish in original window"))
+            }
+            return controlDictation(observed.focus, in: observed.app)
+        }
+        guard let observed, observed.confirmed, observed.focus.sameCodex else {
+            return .rejected(tr("请在 Codex 中确认", "Check Codex manually"))
+        }
+        var reason = observed.reason
+        if !submit { reason = .disabled }
+        else if reason == nil && observed.focus.dictationSend() == nil { reason = .toolbar }
+        return requestStop(observed.focus, start: observed.start, reason: reason, baseline: observed.input, source: .panel)
+    }
+
+    func trigger(target: pid_t, route: Route, autoSend: Bool, source: Trigger? = nil, expected: Focus? = nil, startOnly: Bool = false,
+                 viaButton: Bool = false) -> TriggerResult {
+        guard !stopping else { return .rejected(tr("正在确认停止", "Checking stop")) }
         guard route != .disabled else {
             reset()
             return .rejected(tr("当前应用已停用", "Disabled in this app"))
         }
-        guard let app = NSWorkspace.shared.frontmostApplication, AXIsProcessTrusted() else {
+        guard let app = VoiceTarget.front, AXIsProcessTrusted() else {
             reset()
             return .rejected(tr("请检查辅助功能权限", "Check Accessibility permission"))
         }
         let pid = app.processIdentifier
-        guard pid == target, route != .codex || app.bundleIdentifier == "com.openai.codex" else {
+        guard pid == target, route.native.map({ $0.matches(app.bundleIdentifier, route: route) }) ?? true else {
             reset()
             return .rejected(tr("应用已切换", "Active app changed"))
         }
-        let focus = Focus.current()
-        guard let focus, focus.pid == pid else { reset(); return .rejected(tr("请先点入普通输入框", "Click an editable field first")) }
-        // Never reacquire an editor for a follow-up press. Recovery is start-only.
+        if Route.terminal(app.bundleIdentifier) {
+            reset()
+            return .rejected(tr("终端中请手动听写", "Use terminal controls"))
+        }
+        guard let focus = Focus.current(), focus.pid == pid, expected == nil || expected == focus else {
+            reset()
+            return .rejected(route == .codex ? tr("请先选择 Codex 对话", "Select a Codex chat") :
+                tr("请先点入普通输入框", "Click an editable field first"))
+        }
+        if route.native != nil && !focus.plainWindow {
+            reset()
+            return .rejected(tr("请先返回对话窗口", "Return to the chat"))
+        }
+        // An explicit stop may refocus only the original editor with recording controls.
+        var targetFocus = focus
+        if route == .codex, observed?.app == .codex, let original = observed?.focus, original != focus,
+           original.ancestorFocused(focus), original.recordingToolbar, original.restoreFocus(from: focus) {
+            targetFocus = original
+        }
         if let observed, !SessionGuard.valid(age: ProcessInfo.processInfo.systemUptime - observed.start,
-                                             confirmed: observed.confirmed, sameFocus: observed.focus == focus,
-                                             sameRoute: route == .codex) {
+                                             confirmed: observed.confirmed, sameFocus: observed.focus == targetFocus,
+                                             sameRoute: observed.app.matches(app.bundleIdentifier, route: route)) {
             reset()
             return .rejected(tr("会话已变化，请手动确认", "Session changed"))
         }
@@ -230,64 +763,73 @@ final class Dictation {
             reset()
             guard focus.acceptsDictation else { return .rejected(tr("请点入可编辑输入框", "Select an editable field")) }
             return systemDictation(focus)
-        case .antigravity:
-            reset()
-            let labels: Set<String> = ["Start dictation", "Stop dictation", "Start voice input", "Stop voice input",
-                "Start voice dictation", "Stop voice dictation", "开始听写", "停止听写", "开始语音输入", "停止语音输入"]
-            guard app.bundleIdentifier == "com.google.antigravity", focus.acceptsDictation,
-                  let button = focus.dictationButton(labels: labels), focus.invoke(button, labels: labels)
-            else { return .rejected(tr("请检查原生听写按钮", "Check dictation button")) }
-            return .requested(tr("原生听写 · 手动发送", "Send manually"))
+        case .controls(let profile):
+            return controlDictation(focus, in: profile, viaButton: viaButton)
         case .codex:
-            let candidate = observed == nil ? focus.composer() : focus
-            guard let focus = candidate, focus.codexEditor, focus.restoreFocus() else {
+            let origin = targetFocus
+            let candidate = observed == nil && !startOnly ? origin.composer() : origin
+            guard let focus = candidate, focus.composerTextArea,
+                  (observed == nil ? focus.restoreFocus(from: origin) : Focus.current() == focus) else {
                 reset()
-                return .rejected(tr("请点入 Codex 输入框", "Select Codex editor"))
+                return .rejected(tr("请选择对话并点入输入框", "Select chat and editor"))
             }
             let now = ProcessInfo.processInfo.systemUptime
             let starting = focus.hasDictate
             let previous = observed
             reset()
-            guard starting || focus.dictationSend() != nil else {
+            if starting && focus.stopControl() != nil {
+                return .rejected(tr("请在 Codex 确认听写状态", "Check dictation in Codex"))
+            }
+            let strict = !starting && focus.dictationSend() != nil
+            let stopOnly = !starting && !strict && focus.stopControl() != nil
+            guard starting || strict || stopOnly else {
                 return .rejected(tr("请确认听写状态", "Check dictation status"))
             }
             if let previous {
                 let age = now - previous.start
                 switch FollowUp.choose(sameFocus: previous.focus == focus && focus == Focus.current(),
-                                       toolbar: !starting && focus.dictationSend() != nil,
-                                       armed: autoSend && previous.armed, age: age) {
+                                       toolbar: strict || stopOnly,
+                                       armed: strict && autoSend && !viaButton && previous.reason == nil, age: age) {
                 case .cancel:
                     return .rejected(tr("状态已变，请手动确认", "Check Codex manually"))
                 case .submit:
-                    guard focus.submit(start: previous.start) else {
-                        return .rejected(tr("请核对发送结果", "Check send status"))
-                    }
-                    return .requested(tr("已请求提交", "Submit requested"))
-                case .stop: break
+                    return requestStop(focus, start: previous.start, reason: nil, baseline: previous.input, source: source)
+                case .stop:
+                    return requestStop(focus, start: previous.start, reason: previous.reason ?? .toolbar)
                 }
             }
-            let eligible = starting && autoSend && focus.acceptsDictation && focus.canArm
-            let labels: Set<String> = starting ? ["听写", "Dictate", "聽寫"] : ["Stop dictation", "停止听写", "停止聽寫"]
-            if let button = focus.dictationButton(labels: labels) {
+            if !starting {
+                if startOnly { return .rejected(tr("请检查原窗口", "Check original window")) }
+                return requestStop(focus, start: now, reason: .noSession)
+            }
+            let labels: Set<String> = ["听写", "Dictate", "聽寫"]
+            guard let button = focus.dictationButton(labels: labels) else {
+                return .rejected(tr("请检查听写按钮", "Check dictation button"))
+            }
+            let method = CodexStart.choose(defaultBinding: !viaButton && CodexBinding.usesDefault,
+                enabled: attr(button, kAXEnabledAttribute) as? Bool == true,
+                sameFocus: Focus.current() == focus, stopping: focus.stopControl() != nil)
+            let baseline = Self.input
+            let reason = focus.startReason(enabled: autoSend && !viaButton)
+            switch method {
+            case .shortcut:
+                guard let keys = DictationKey.events(), let current = focus.dictationButton(labels: labels),
+                      CFEqual(button, current), attr(current, kAXEnabledAttribute) as? Bool == true,
+                      VoiceTarget.front?.bundleIdentifier == NativeApp.codex.rawValue,
+                      Focus.current() == focus else {
+                    return .rejected(tr("请确认当前输入框", "Check the current editor"))
+                }
+                for key in keys { key.postToPid(pid) }
+            case .button:
                 guard focus.invoke(button, labels: labels) else {
                     return .rejected(tr("请检查听写按钮", "Check dictation button"))
                 }
-            } else {
-                // A custom binding is never blindly replayed as a key event.
-                guard !starting, focus.dictationSend() != nil, CodexBinding.usesDefault,
-                      let down = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true),
-                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: false),
-                      Focus.current() == focus else {
-                    return .rejected(tr("请手动控制听写", "Use Codex controls"))
-                }
-                for event in [down, up] {
-                    event.flags = [.maskCommand, .maskShift]
-                    event.postToPid(pid)
-                }
+            case .reject:
+                return .rejected(tr("请确认听写状态", "Check dictation status"))
             }
-            if !starting { return .requested(tr("停止请求 · 手动发送", "Stop · Send manually")) }
-            observed = (focus, now, eligible, false)
-            return .requested(eligible ? tr("等待听写确认", "Awaiting dictation") : tr("请手动发送", "Send manually"))
+            observed = Session(app: .codex, focus: focus, start: ProcessInfo.processInfo.systemUptime, reason: reason, input: baseline)
+            return .requested(method == .shortcut ? tr("⌘⇧D · 等待听写", "⌘⇧D · Waiting") :
+                tr("按钮 · 等待听写", "Button · Waiting"))
         }
     }
 
@@ -303,7 +845,7 @@ final class Dictation {
                           AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
                         return .rejected(tr("请检查系统听写", "Check macOS Dictation"))
                     }
-                    return .requested(tr("已调用系统听写菜单", "macOS Dictation menu invoked"))
+                    return .requested(tr("系统听写 · 手动发送", "Dictation · Manual send"))
                 }
             }
         }
@@ -320,6 +862,26 @@ final class Dictation {
             key.post(tap: .cghidEventTap)
             usleep(25000)
         }
-        return .requested(tr("已模拟连按两次 Fn", "Double Fn requested"))
+        return .requested(tr("系统听写 · 手动发送", "Dictation · Manual send"))
+    }
+}
+
+extension Focus {
+    // Only the File menu of a verified preset is examined. Never enumerate
+    // recent documents, window titles, message contents or nested submenus.
+    func newConversation(in host: NativeApp) -> Bool {
+        guard NativeApp.presets.contains(host), VoiceTarget.front?.bundleIdentifier == host.rawValue,
+              Focus.current() == self, plainWindow, !recordingToolbar,
+              let bar = element(AXUIElementCreateApplication(pid), kAXMenuBarAttribute) else { return false }
+        let menus = children(bar).filter { ["File", "文件", "檔案"].contains(attr($0, kAXTitleAttribute) as? String ?? "") }
+        guard menus.count == 1 else { return false }
+        let entries = children(menus[0]).flatMap(children).filter { attr($0, kAXRoleAttribute) as? String == "AXMenuItem" }
+        let labels = entries.map { attr($0, kAXTitleAttribute) as? String ?? "" }
+        let enabled = entries.map { attr($0, kAXEnabledAttribute) as? Bool == true }
+        guard let index = ConversationCommand.index(labels, enabled: enabled),
+              attr(entries[index], kAXTitleAttribute) as? String == labels[index],
+              attr(entries[index], kAXEnabledAttribute) as? Bool == true,
+              plainWindow, Focus.current() == self, VoiceTarget.front?.bundleIdentifier == host.rawValue else { return false }
+        return AXUIElementPerformAction(entries[index], kAXPressAction as CFString) == .success
     }
 }

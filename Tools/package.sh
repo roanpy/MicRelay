@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+build=$(plutil -extract CFBundleVersion raw Info.plist)
 name="MicRelay-$version-universal"
+if [[ "$version" == 0.* ]]; then name="MicRelay-$version-beta-build$build-universal"; fi
 dir="$PWD/.build/release"
 mkdir -p "$dir"
 if [[ -e "$dir/$name.dmg" ]]; then

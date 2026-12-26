@@ -71,6 +71,72 @@ enum MicMark {
                 blue: CGFloat(value & 255)/255, alpha: 1)
     }
 
+    // Vector artwork for the 44-point control. The status-bar template stays separate.
+    static func drawControl(ready: Bool) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let disc = NSBezierPath(ovalIn: NSRect(x: 0.5, y: 0.5, width: 43, height: 43))
+        let colors = ready ? [0xdcfff5, 0x90f2df, 0x3fc7c6] : [0xdff5ff, 0x9bd9ff, 0x6796ec]
+        NSGradient(colors: colors.map(rgb))!.draw(in: disc, angle: -60)
+        stroke(disc, 0.7, NSColor.white.withAlphaComponent(0.74))
+        let pose = NSAffineTransform()
+        pose.translateX(by: 22, yBy: 22)
+        pose.rotate(byDegrees: -7)
+        pose.translateX(by: -22, yBy: -22)
+        pose.concat()
+
+        // Brushed side of the clip, rubber case and a recessed side key.
+        func gradient(_ path: NSBezierPath, _ colors: [Int], _ angle: CGFloat) {
+            NSGradient(colors: colors.map(rgb))!.draw(in: path, angle: angle)
+        }
+        let caseShape = rounded(12.2, 5.2, 19.2, 23, 4.2)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = rgb(0x072642).withAlphaComponent(0.36)
+        shadow.shadowBlurRadius = 2.2
+        shadow.shadowOffset = NSSize(width: 0, height: -1.1)
+        shadow.set()
+        rgb(0x111f30).setFill()
+        caseShape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        gradient(rounded(9.8, 10, 5, 16, 1.8), [0x405264,0x778896,0x152331],0)
+        gradient(caseShape, [0x23384a,0x53677a,0x263949,0x0a1729],0)
+        gradient(rounded(14.7,5.7,16.3,22.5,3.7), [0x0e1a2b,0x283a4a,0x101a2b],55)
+        gradient(rounded(31.1,13.7,1.9,5,0.9), [0xff7135,0xffb54f],90)
+        rgb(ready ? 0x6effdc : 0x9ddbff).setFill()
+        for (x,h): (CGFloat,CGFloat) in [(17.5,2.6),(20,5.5),(22.5,8.5),(25,4.5),(27.5,2.5)] {
+            rounded(x,12.7-h/2,1.45,h,0.72).fill()
+        }
+
+        // Layer broad, directional tufts instead of scaling a photograph or hairline texture.
+        func tuft(_ angle: CGFloat, _ radius: CGFloat) -> NSPoint {
+            NSPoint(x: 22 + 13.8 * radius * cos(angle), y: 28.7 + 11.2 * radius * sin(angle))
+        }
+        let fur = NSBezierPath()
+        let n = 42
+        for i in 0..<n {
+            let a = CGFloat(i) * 2 * .pi / CGFloat(n)
+            let tip = tuft(a,1 + 0.038 * sin(17*a) + 0.04 * cos(7*a))
+            if i == 0 { fur.move(to: tip) } else { fur.line(to: tip) }
+            fur.curve(to: tuft(a + 0.096, 0.94 + 0.025 * sin(5*a)),
+                      controlPoint1: tuft(a + 0.027,1.012), controlPoint2: tuft(a + 0.06,0.996))
+        }
+        fur.close()
+        NSGradient(colors:[0x8394a6,0x41546a,0x142438,0x0c1623].map(rgb))!.draw(in:fur,relativeCenterPosition:NSPoint(x:-0.32,y:0.42))
+        fur.addClip()
+        for k in 0..<118 {
+            let a = CGFloat(k)*2.4
+            let r = 0.56 + 0.45 * abs(sin(5.1*a))
+            let lock = NSBezierPath()
+            lock.move(to:tuft(a-0.07,r-0.28))
+            lock.line(to:tuft(a+0.09,r))
+            lock.line(to:tuft(a+0.04,r-0.28))
+            lock.close()
+            (k % 3 == 0 ? NSColor.white : rgb(0x07162c)).withAlphaComponent(0.09).setFill()
+            lock.fill()
+        }
+    }
+
     private static func drawTransmitter() {
         #if ICON_BUILD
         artwork()

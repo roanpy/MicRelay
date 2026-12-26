@@ -15,19 +15,3 @@ for points in [16, 32, 128, 256, 512] {
         try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
     }
 }
-
-// Transparent artwork for the floating control, rasterized once during the build.
-let side = 144
-let mark = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
-    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-NSGraphicsContext.saveGraphicsState()
-NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: mark)
-let transform = NSAffineTransform()
-transform.scale(by: CGFloat(side)/85)
-transform.translateX(by: -7, yBy: -9)
-transform.concat()
-MicMark.artwork()
-NSGraphicsContext.restoreGraphicsState()
-try mark.representation(using: .png, properties: [:])!.write(to:
-    URL(fileURLWithPath: ".build/MicRelay.app/Contents/Resources/Transmitter.png"))

@@ -11,7 +11,7 @@ final class FnShortcut {
         let entry = keys?["164"] as? [String: Any]
         let value = entry?["value"] as? [String: Any]
         return entry?["enabled"] as? Bool == true && value?["type"] as? String == "modifier"
-            && (value?["parameters"] as? [Int])?.first == 0x800000
+            && FnBinding.parameters(value)?.first == 0x800000
     }
 
     static var binding: FnBinding {
@@ -21,7 +21,7 @@ final class FnShortcut {
         let value = entry?["value"] as? [String: Any]
         let usage = prefs.persistentDomain(forName: "com.apple.HIToolbox")?["AppleFnUsageType"] as? Int
         return FnBinding.check(usage: usage, enabled: entry?["enabled"] as? Bool,
-                               type: value?["type"] as? String, params: value?["parameters"] as? [Int])
+                               type: value?["type"] as? String, params: FnBinding.parameters(value))
     }
 
     func stop() {

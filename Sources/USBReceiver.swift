@@ -5,8 +5,7 @@ import IOKit.hid
 
 @MainActor
 final class USBReceiver {
-    nonisolated static let vendorID = 0x2ca3
-    var productID = 0x4011
+    private var profile = ReceiverProfile.mini
 
     private var manager: IOHIDManager?
     var connected: Bool {
@@ -31,19 +30,21 @@ final class USBReceiver {
         _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
     }
 
-    func start() -> Bool {
+    func start(profile: ReceiverProfile) -> Bool {
+        guard manager == nil, ReceiverProfile.supported.contains(profile) else { return false }
+        self.profile = profile
         guard Self.hasPermission else {
             update(tr("监听接收器需要「输入监控」权限", "Allow Input Monitoring"))
             return false
         }
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
         IOHIDManagerSetDeviceMatching(manager, [
-            kIOHIDVendorIDKey: Self.vendorID, kIOHIDProductIDKey: productID,
+            kIOHIDVendorIDKey: profile.vendor, kIOHIDProductIDKey: profile.product,
             kIOHIDTransportKey: "USB",
-            kIOHIDPrimaryUsagePageKey: 0x0c, kIOHIDPrimaryUsageKey: 1
+            kIOHIDPrimaryUsagePageKey: profile.page, kIOHIDPrimaryUsageKey: profile.collection
         ] as CFDictionary)
         IOHIDManagerSetInputValueMatchingMultiple(manager, [
-            [kIOHIDElementUsagePageKey: 0x0c, kIOHIDElementUsageKey: 0xe9],
+            [kIOHIDElementUsagePageKey: profile.page, kIOHIDElementUsageKey: profile.usage],
         ] as CFArray)
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterInputValueCallback(manager, { context, result, _, value in
@@ -86,8 +87,8 @@ final class USBReceiver {
 
     private func handle(_ value: IOHIDValue) {
         let element = IOHIDValueGetElement(value)
-        guard manager != nil, IOHIDElementGetUsagePage(element) == 0x0c,
-              IOHIDElementGetUsage(element) == 0xe9 else { return }
+        guard manager != nil, IOHIDElementGetUsagePage(element) == profile.page,
+              IOHIDElementGetUsage(element) == profile.usage else { return }
         let device = IOHIDElementGetDevice(element)
         let id = ObjectIdentifier(device)
         if filters[id, default: PressFilter()].accept(pressed: IOHIDValueGetIntegerValue(value) != 0,

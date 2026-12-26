@@ -4,11 +4,16 @@
 
 ## 权限和数据
 
+- 固定目标后，其他应用在前台时也会响应已启用的触发方式。锁定只保留当前运行期间的窗口引用，关闭或重启后需重新锁定。无法校验同一窗口内的具体会话。
+- 规则文件含应用标识和模式，仅在手动导出时写入所选位置。合并前请核对更改。规则不包含提交授权、按键脚本、设备或窗口信息。临时启停测试在退出后恢复原有发送偏好。
 - 默认关闭按键接管和自动提交。仅在测试或启用时请求输入监控，用于匹配选定 DJI USB 接收器的消费控制接口。测试只计数。
-- 全局快捷键默认未设置。在设置窗口主动录入时，只保存所选键位和修饰键。平时使用系统注册，不监听普通字符。设置页读取默认输入设备名。Codex 停止听写的后备路径会检查本机 keybindings.json，不记录文件内容。
-- 可选的双击 Fn 功能只监听修饰键状态变化，并比较系统按键事件总数以排除组合键，不获取普通按键内容。悬浮窗偏好和手动配置的应用标识及规则仅保存在本机。
+- 全局快捷键默认未设置。在设置窗口主动录入时，只保存所选键位和修饰键。平时使用系统注册，不监听普通字符。设置页读取默认输入设备名。Codex 启动听写时会检查本机 keybindings.json，不记录文件内容。
+- 可选的双击 Fn 功能只监听修饰键状态变化，并比较系统按键事件总数以排除组合键，不获取普通按键内容。悬浮窗偏好和手动配置的应用标识及规则默认仅保存在本机。
 - 启用听写控制还需辅助功能，以识别当前窗口、输入焦点、字符数量和相关控件，并调用快捷键或按钮。系统授权范围较广，请只对核实来源的构建授权。
 - 程序不收录音频，不保存对话，不使用剪贴板，不在后台联网。手动查看更新时由浏览器打开 GitHub。系统听写和目标应用有各自的数据处理规则。处理敏感信息前，请检查其设置。
+- 仅当 Codex 自动提交已启用且输入框报告长度为 1 时，应用在本机请求这一字符并判断是否为换行符。不会保存、显示或传输该字符。
+- 排队和插队默认手动处理。选择插队引导且仅显示排队时，应用在本机检查 Codex 版本、keybindings.json 和 config.toml 的 desktop 回车及排队选项，不保存或传输内容。通过检查后可定向发一次 ⌘Return 请求插队，失败不再点击。焦点恢复仅限原窗口内的原编辑框。普通发送仅在确认停止后对原 Codex 进程发一次回车，不补发。焦点在最后一刻变化或自定义回车行为可能造成误操作。
+- 录音和停止过程中只比较系统物理按键及鼠标按下事件的累计次数，不记录键值、点击位置或粘贴内容。无法保证识别所有软件注入、附件和同窗口会话切换。
 - 自动提交默认关闭。面对敏感对话、附件、草稿或多人共用设备，请保持手动发送。辅助功能无法核实会话身份或内容。出现异常时退出 MicRelay，并在目标应用里停止听写。需要时在“系统设置 → 隐私与安全性”撤销权限。
 
 ## 报告问题
@@ -17,11 +22,16 @@
 
 ## Permissions and data
 
+- A fixed target keeps enabled triggers active across apps. Window references live in memory. Re-lock after a relaunch. A window can contain different conversations.
+- Explicit exports contain app identifiers and modes. Review before merging or sharing. Files cannot authorize submission, run scripts or bind hardware or windows. The temporary no-send test ends on quit.
 - Receiver control and automatic submission default to off. Testing or enabling control requests Input Monitoring for the selected DJI USB consumer controls. Test mode only counts presses.
-- Global shortcuts are opt-in. Only the chosen key code and modifiers are saved during explicit setup. System registration avoids monitoring ordinary typing. Settings reads the default input name. The Codex stop fallback checks local keybindings.json without logging its contents.
-- Optional double Fn observes modifier changes and compares aggregate key event counts to reject chords. It does not capture ordinary key contents. Panel preferences and manually configured app identifiers and rules stay on the Mac.
+- Global shortcuts are opt-in. Only the chosen key code and modifiers are saved during explicit setup. System registration avoids monitoring ordinary typing. Settings reads the default input name. The Codex start action checks local keybindings.json without logging its contents.
+- Optional double Fn observes modifier changes and compares aggregate key event counts to reject chords. It does not capture ordinary key contents. Panel preferences and manually configured app identifiers and rules stay local by default.
 - Dictation control also uses Accessibility to identify the current window, focus, character count and relevant controls, then invoke shortcuts or buttons. The system grants broad privileges. Grant them only to builds you trust.
 - MicRelay does not capture audio, retain conversations, use the clipboard or make background network requests. Viewing releases opens GitHub in your browser. Check the receiving app and operating system policies before dictating sensitive information.
+- Aggregate key and mouse event counts guard against edits. No keys, positions or clipboard contents are logged. Software injection and reused editors may escape detection.
+- Busy actions require explicit selection. With Steer selected and only Queue available, MicRelay checks the Codex version, keybindings.json and the desktop Enter and follow-up options in config.toml locally. Nothing is stored or uploaded. A compatible setup allows one targeted ⌘Return to request steering. Focus recovery after starting targets only the original editor and window. Only verified normal Send uses one Return targeted to Codex. Last-moment focus changes or custom bindings can change the result. No retries.
+- Only when Codex automatic submission is enabled and the editor length is one, the app checks that single character locally for a line break. It never saves, displays or transmits it.
 - Keep submission manual for sensitive conversations, attachments, drafts and shared devices. Accessibility cannot verify conversation identity or contents. If behavior is unexpected, quit MicRelay, stop dictation in the receiving app and revoke permissions in System Settings → Privacy & Security if needed.
 
 ## Reporting issues

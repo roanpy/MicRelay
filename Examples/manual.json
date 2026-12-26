@@ -1,0 +1,8 @@
+{
+  "format": "MicRelay/1",
+  "rules": {
+    "com.apple.TextEdit": "system",
+    "com.google.antigravity": "antigravity",
+    "com.openai.codex": "nativeButton"
+  }
+}
