@@ -152,3 +152,30 @@ enum FnBinding {
         return .unknown
     }
 }
+
+struct SessionClock {
+    private(set) var confirmedAt: Double?
+    enum Phase: Equatable { case starting, active(Int), unavailable, ended, expired }
+
+    mutating func sample(age: Double, toolbar: Bool) -> Phase {
+        if age >= 300 { return .expired }
+        if !toolbar {
+            if confirmedAt != nil { return .ended }
+            return age >= 3 ? .unavailable : .starting
+        }
+        if confirmedAt == nil { confirmedAt = age }
+        return .active(max(0, Int(age - (confirmedAt ?? age))))
+    }
+
+    static func stamp(_ seconds: Int) -> String {
+        String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+enum FollowUp: Equatable {
+    case submit, stop, cancel
+    static func choose(sameFocus: Bool, toolbar: Bool, armed: Bool, age: Double) -> Self {
+        guard sameFocus, toolbar, age >= 0.8, age < 300 else { return .cancel }
+        return armed ? .submit : .stop
+    }
+}

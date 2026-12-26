@@ -37,6 +37,16 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     private let grip = Grip()
     private let dot = NSView()
     private var save: Timer?
+    private var idle: Timer?
+    private var hover: Timer?
+    private var state: PanelState?
+    private var automatic: Bool { !prefs.bool(forKey: "manualPanel") }
+    private var busy: Bool {
+        switch state {
+        case .recording, .testing, .requested: return true
+        default: return false
+        }
+    }
     private let mint = NSColor(srgbRed: 0.35, green: 0.94, blue: 0.80, alpha: 1)
     private let ink = NSColor(srgbRed: 0.06, green: 0.10, blue: 0.15, alpha: 1)
     private let muted = NSColor(white: 0.80, alpha: 1)
@@ -62,6 +72,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         body.layer?.borderWidth = 1
         body.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         contentView = body
+        body.addTrackingArea(NSTrackingArea(rect: .zero,
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self))
 
         func button(_ b: PanelButton, x: CGFloat, size: CGFloat, _ name: String, _ tip: String, _ action: Selector) {
             b.frame = NSRect(x: x, y: (76-size)/2, width: size, height: size)
@@ -111,16 +123,62 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        idle?.invalidate()
+        hover?.invalidate()
+        guard automatic, compact else { return }
+        hover = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible, self.automatic, self.compact,
+                      NSEvent.pressedMouseButtons == 0, self.frame.contains(NSEvent.mouseLocation) else { return }
+                self.resize(compact: false)
+                self.scheduleIdle()
+            }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hover?.invalidate()
+        scheduleIdle()
+    }
+
+    func scheduleIdle() {
+        idle?.invalidate()
+        guard automatic, !compact, !busy else { return }
+        idle = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible else { return }
+                self.collapseIfIdle(pointerInside: self.frame.contains(NSEvent.mouseLocation))
+            }
+        }
+    }
+
+    func collapseIfIdle(pointerInside: Bool) {
+        guard automatic, !compact, !busy, !pointerInside else { return }
+        resize(compact: true)
+    }
+
+    func updateMode() {
+        hover?.invalidate()
+        if !automatic { resize(compact: prefs.bool(forKey: "panelCompact")) }
+        else if busy && compact { resize(compact: false) }
+        scheduleIdle()
+    }
+
     @objc func toggleCompact() {
+        hover?.invalidate()
         resize(compact: !compact)
+        scheduleIdle()
         prefs.set(compact, forKey: "panelCompact")
         prefs.set(NSStringFromPoint(frame.origin), forKey: "panelOrigin")
+        prefs.set(NSStringFromSize(frame.size), forKey: "panelSize")
     }
 
     private func resize(compact: Bool) {
         self.compact = compact
         let size = compact ? NSSize(width: 106, height: 60) : NSSize(width: 368, height: 76)
-        let origin = NSPoint(x: frame.maxX - size.width, y: frame.midY - size.height / 2)
+        let box = screen?.visibleFrame ?? frame
+        let origin = Self.anchor(frame, size: size, screen: box)
         let clamped = Self.placement(saved: origin, size: size, screens: NSScreen.screens.map(\.visibleFrame))
         setFrame(NSRect(origin: clamped ?? origin, size: size), display: true)
         for view in [grip, secondary, more, hide] { view.isHidden = compact }
@@ -136,6 +194,23 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         collapse.setAccessibilityLabel(tip)
     }
 
+    static func anchor(_ frame: NSRect, size: NSSize, screen: NSRect) -> NSPoint {
+        let x = frame.midX < screen.midX ? frame.minX : frame.maxX - size.width
+        let y = frame.minY <= screen.minY ? screen.minY :
+            (frame.maxY >= screen.maxY ? screen.maxY - size.height : frame.midY - size.height/2)
+        return NSPoint(x: x, y: y)
+    }
+
+    static func snap(_ frame: NSRect, to screen: NSRect) -> NSPoint {
+        func edge(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            if value - low <= 12 { return low }
+            if high - value <= 12 { return high }
+            return value
+        }
+        return NSPoint(x: edge(frame.minX, screen.minX, screen.maxX - frame.width),
+                       y: edge(frame.minY, screen.minY, screen.maxY - frame.height))
+    }
+
     static func placement(saved: NSPoint?, size: NSSize, screens: [NSRect]) -> NSPoint? {
         guard let first = screens.first else { return nil }
         let point = saved ?? NSPoint(x: first.maxX - size.width - 24, y: first.minY + first.height * 0.25)
@@ -146,7 +221,13 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     }
 
     @objc func restorePosition() {
-        let saved = prefs.string(forKey: "panelOrigin").map(NSPointFromString)
+        var saved = prefs.string(forKey: "panelOrigin").map(NSPointFromString)
+        if let origin = saved, let value = prefs.string(forKey: "panelSize") {
+            let old = NSRect(origin: origin, size: NSSizeFromString(value))
+            if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: old.midX, y: old.midY)) }) {
+                saved = Self.anchor(old, size: frame.size, screen: screen.visibleFrame)
+            }
+        }
         if let origin = Self.placement(saved: saved, size: frame.size, screens: NSScreen.screens.map(\.visibleFrame)) {
             setFrameOrigin(origin)
         }
@@ -157,22 +238,47 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         save = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if let screen = self.screen {
+                    let snapped = Self.snap(self.frame, to: screen.visibleFrame)
+                    if snapped != self.frame.origin { self.setFrameOrigin(snapped) }
+                }
+                self.prefs.set(NSStringFromSize(self.frame.size), forKey: "panelSize")
                 self.prefs.set(NSStringFromPoint(self.frame.origin), forKey: "panelOrigin")
             }
         }
     }
 
-    func render(_ state: PanelState, status: String) {
+    func render(_ state: PanelState, status: String, seconds: Int = 0) {
+        let changed = self.state != state
+        self.state = state
+        if automatic, compact, changed || state == .check {
+            switch state {
+            case .recording, .requested, .testing, .check, .blocked, .waiting: resize(compact: false)
+            default: break
+            }
+        }
+        if changed || state == .check { scheduleIdle() }
         let color: NSColor
         switch state {
         case .off: color = NSColor(srgbRed: 0.59, green: 0.80, blue: 1.0, alpha: 1)
         case .recording: color = NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1)
-        case .blocked, .waiting: color = NSColor(srgbRed: 1, green: 0.77, blue: 0.35, alpha: 1)
+        case .blocked, .waiting, .check: color = NSColor(srgbRed: 1, green: 0.77, blue: 0.35, alpha: 1)
         default: color = mint
         }
         let action = state.display
         heading.stringValue = action.title
         hint.stringValue = action.hint
+        hint.font = .systemFont(ofSize: 12, weight: .medium)
+        switch state {
+        case .recording(let armed):
+            heading.stringValue = "Codex  " + SessionClock.stamp(seconds)
+            hint.stringValue = armed ? tr("再按结束并尝试提交", "Tap to submit") : tr("再按停止，手动发送", "Stop · Send manually")
+        case .blocked, .requested, .check:
+            if state == .check { heading.stringValue = tr("请检查", "Check app") }
+            hint.stringValue = status
+            if hint.intrinsicContentSize.width > hint.frame.width { hint.font = .systemFont(ofSize: 10.5) }
+        default: break
+        }
         dot.layer?.backgroundColor = (state == .off ? muted : color).cgColor
         grip.toolTip = status + tr("\n拖动此处移动悬浮窗", "\nDrag here to move")
         mainButton.layer?.backgroundColor = color.cgColor
@@ -180,7 +286,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         mainButton.contentTintColor = showMic ? nil : ink
         mainButton.image = showMic ? transmitter
             : NSImage(systemSymbolName: action.icon, accessibilityDescription: action.hint)
-        mainButton.toolTip = action.title + " · " + action.hint
+        mainButton.toolTip = heading.stringValue + " · " + hint.stringValue
         mainButton.setAccessibilityLabel(action.hint)
         let tip = state == .off ? tr("测试按键，不听写", "Test button without dictation") : tr("关闭接管，不结束已开始的听写", "Disable control. Active dictation continues.")
         secondary.image = NSImage(systemSymbolName: state == .off ? "waveform" : "pause.fill",

@@ -6,9 +6,7 @@
 
 Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your Mac. MicRelay lives in the menu bar and uses native macOS frameworks. It needs no extra driver or speech model.
 
-**[Download 1.0.0 and its checksum](https://github.com/roanpy/MicRelay/releases/tag/v1.0.0)** · macOS 14+ · Apple Silicon / Intel · English and Simplified Chinese, selected by system language.
-
-This guide shows the simplified menu in the 1.0.2 source build. The 1.0.0 download uses the previous menu.
+**[Download 1.1.0 and its checksum](https://github.com/roanpy/MicRelay/releases/tag/v1.1.0)** · macOS 14+ · Apple Silicon / Intel · English and Simplified Chinese, selected by system language.
 
 **Ad hoc signed. Not notarized by Apple.** macOS may block this build. Verify its origin and checksum. If blocked, review the source and build locally. Submission is off by default. Verify your setup in a non-sensitive conversation before relying on it.
 
@@ -17,11 +15,17 @@ This guide shows the simplified menu in the 1.0.2 source build. The 1.0.0 downlo
 <img src="docs/panel-en.png" width="368" alt="MicRelay floating panel with a main button, a draggable label, button test, menu, collapse and hide controls">
 <img src="docs/compact.png" width="106" alt="Compact microphone button and expand arrow">
 
-The panel is visible by default. Click the right arrow to collapse it and the left arrow to expand. Drag the text or the gap between the compact buttons to move it. Its position and size mode are saved locally. Click × to hide it without disabling the receiver. Use **Show floating controls** in the menu bar to bring it back.
+The panel collapses after five idle seconds. Hover for about half a second to expand it. It stays open during button tests and confirmed dictation. For a fixed size, turn off **Settings… → General → Auto-collapse and expand** and use the arrow.
+
+Drag the text or the gap between the compact buttons. Release near a screen edge to snap into place. Position and manual size are saved locally. Click × to hide without disabling control. Choose **Show floating controls** to restore it.
 
 - **Large button** enables control when off, triggers the same action as a transmitter tap when connected, and ends a button test.
 - **Waveform / pause** starts a count-only test when off or disables receiver control when on. End ongoing dictation in the target app.
 - **More (…)** opens the same menu and clears pending submission.
+
+<img src="docs/timer-en.png" width="368" alt="Simulated Codex dictation timer and tap-to-submit hint">
+
+Timing starts when the Codex dictation toolbar appears. If it remains undetected after about three seconds, check the composer and ⌘⇧D. Tracking and submission eligibility expire after five minutes. Check Codex for ongoing dictation. If the send result is uncertain, verify it there. MicRelay does not retry or issue a fallback shortcut after a failed submission.
 
 The red dictation indicator requires a recognized Codex dictation toolbar in a session started by MicRelay. For macOS Dictation, the panel only reports the request. Panel clicks never open a new chat. Automatic submission remains off by default.
 
@@ -58,7 +62,7 @@ Turn off the MicRelay shortcut before restoring the original keyboard preference
 Download the DMG and matching .sha256 file into the same folder. Run the following command there and check for OK. Quit and back up any previous version. Open the image, drag MicRelay to Applications and eject the image.
 
 ```sh
-shasum -a 256 -c MicRelay-1.0.0-universal.dmg.sha256
+shasum -a 256 -c MicRelay-1.1.0-universal.dmg.sha256
 ```
 
 ### Build from source
@@ -113,7 +117,7 @@ The primary DJI USB ID is `2ca3:4011`. **DJI 4008 (experimental)** selects the e
 
 MicRelay does not capture audio, make background network requests, store conversations or use the clipboard. The receiving app or OS handles speech and may use online services. See [Security](SECURITY.md).
 
-[1.0.0 release notes and verification scope](RELEASE.md) · Run `./Tools/package.sh` from a clean checkout to build and check the universal DMG.
+[1.1.0 release notes and verification scope](RELEASE.md) · Run `./Tools/package.sh` from a clean checkout to build and check the universal DMG.
 
 Run `./build.sh test` for policy and isolated menu checks, then `./build.sh` to build and verify the app signature. Test unplugging, reconnecting, normal keyboard volume keys, disabling control, launch at login, permission revocation and focus changes on real hardware. Use an authorized test conversation for submission. Report device IDs, versions, steps and observed results without private data. See [contribution guidelines](AGENTS.md).
 

@@ -11,6 +11,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     let rule = NSPopUpButton()
     let submit = NSSwitch()
     let fn = NSSwitch()
+    let automatic = NSSwitch()
     let login = NSSwitch()
     let receiver = NSPopUpButton()
     let help = NSButton()
@@ -21,20 +22,20 @@ final class Preferences: NSPanel, NSWindowDelegate {
         self.owner = owner
         let target = app?.processIdentifier == getpid() ? nil : app
         appID = target?.bundleIdentifier
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 426, height: 388),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 426, height: 430),
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = tr("MicRelay 设置", "MicRelay Settings")
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         delegate = self
         let view = contentView!
-        func group(_ title: String, _ top: CGFloat) {
+        func group(_ title: String, _ top: CGFloat, extra: CGFloat = 0) {
             let heading = NSTextField(labelWithString: title)
             heading.font = .systemFont(ofSize: 12, weight: .semibold)
             heading.textColor = .secondaryLabelColor
             heading.frame = NSRect(x: 24, y: top, width: 370, height: 18)
             view.addSubview(heading)
-            let box = NSBox(frame: NSRect(x: 18, y: top - 133, width: 390, height: 126))
+            let box = NSBox(frame: NSRect(x: 18, y: top - 133 - extra, width: 390, height: 126 + extra))
             box.boxType = .custom
             box.cornerRadius = 12
             box.borderWidth = 1
@@ -58,24 +59,26 @@ final class Preferences: NSPanel, NSWindowDelegate {
             control.frame = NSRect(x: 393 - w, y: y - control.frame.height/2, width: w, height: control.frame.height)
             view.addSubview(control)
         }
-        group(tr("听写", "Dictation"), 352)
+        group(tr("听写", "Dictation"), 394)
         route.addItems(withTitles: [tr("自动选择", "Automatic"), tr("仅 macOS 听写", "macOS Dictation only")])
-        row(tr("默认方式", "Default mode"), route, 324, #selector(changeRoute))
+        row(tr("默认方式", "Default mode"), route, 366, #selector(changeRoute))
         rule.addItems(withTitles: AppRule.allCases.map(\.title))
-        row(target?.localizedName ?? tr("当前应用", "Current app"), rule, 282, #selector(changeRule))
+        row(target?.localizedName ?? tr("当前应用", "Current app"), rule, 324, #selector(changeRule))
         rule.isEnabled = appID != nil
         rule.toolTip = tr("仅对打开设置时的应用生效。停用听写不会释放接收器。", "Applies to the app active when Settings opened. Disabling dictation keeps receiver control.")
-        row(tr("Codex 再按提交", "Second tap submits in Codex"), submit, 240, #selector(changeSubmit))
+        row(tr("Codex 再按提交", "Second tap submits in Codex"), submit, 282, #selector(changeSubmit))
 
-        group(tr("通用", "General"), 194)
-        row(tr("双击 Fn 控制听写", "Double Fn for dictation"), fn, 166, #selector(changeFn), fnLabel)
-        row(tr("登录时启动", "Launch at login"), login, 124, #selector(changeLogin))
+        group(tr("通用", "General"), 236, extra: 42)
+        row(tr("双击 Fn 控制听写", "Double Fn for dictation"), fn, 208, #selector(changeFn), fnLabel)
+        row(tr("登录时启动", "Launch at login"), login, 166, #selector(changeLogin))
         approve.title = tr("前往批准…", "Approve…")
         approve.bezelStyle = .rounded
         approve.target = owner
         approve.action = #selector(Controller.approve)
-        approve.frame = NSRect(x: 212, y: 108, width: 124, height: 32)
+        approve.frame = NSRect(x: 212, y: 150, width: 124, height: 32)
         view.addSubview(approve)
+        row(tr("悬浮窗自动收放", "Auto-collapse and expand"), automatic, 124, #selector(changePanelMode))
+        automatic.toolTip = tr("空闲 5 秒收起，悬停展开。关闭后用箭头固定大小。", "Collapse after 5s and expand on hover. Turn off to keep the selected size.")
         receiver.addItems(withTitles: ["DJI Mic Mini 2", tr("DJI 4008（实验）", "DJI 4008 (experimental)")])
         row(tr("接收器", "Receiver"), receiver, 82, #selector(changeReceiver))
         help.title = tr("帮助与版本更新…", "Help and updates…")
@@ -103,6 +106,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         fnLabel.stringValue = FnShortcut.binding == .free
             ? tr("双击 Fn 控制听写", "Double Fn for dictation")
             : tr("双击 Fn · 系统占用或不可用", "Double Fn · In use or unavailable")
+        automatic.state = owner.defaults.bool(forKey: "manualPanel") ? .off : .on
         let status = SMAppService.mainApp.status
         login.state = status == .enabled ? .on : .off
         approve.isHidden = status != .requiresApproval
@@ -124,6 +128,10 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
     @objc func changeSubmit() { if submit.isEnabled { owner.submit() }; refresh() }
     @objc func changeFn() { owner.fnSettings(); refresh() }
+    @objc func changePanelMode() {
+        owner.defaults.set(automatic.state == .off, forKey: "manualPanel")
+        owner.updatePanelMode()
+    }
     @objc func changeLogin() { owner.login(); refresh() }
     @objc func finish() { close() }
     override func cancelOperation(_ sender: Any?) { close() }

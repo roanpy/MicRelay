@@ -12,6 +12,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var feedback: Timer?
     var sessionWatch: Timer?
     private var floating: FloatingPanel?
+    private var seconds = 0
+    private var clock = SessionClock()
     private var transient: PanelState?
     var panelShown: Bool { !defaults.bool(forKey: "panelHidden") }
     private var suspended = false
@@ -32,11 +34,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panelState: PanelState {
         if suspended || !enabled && !testing { return .off }
         if !listening { return .blocked }
-        if testing { return .testing(taps) }
-        if !AXIsProcessTrusted() { return .blocked }
+        if !USBReceiver.hasPermission || (!testing && !AXIsProcessTrusted()) { return .blocked }
+        if testing { return receiver.connected ? .testing(taps) : .waiting }
+        if let transient { return transient }
         if !receiver.connected { return .waiting }
         if rule(for: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) == .disabled { return .excluded }
-        return transient ?? .ready
+        return .ready
     }
     let fn = FnShortcut()
     var fnEnabled: Bool { defaults.bool(forKey: "fnPair") }
@@ -129,13 +132,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         floating?.restorePosition()
         refreshPanel()
         floating?.orderFrontRegardless()
+        floating?.scheduleIdle()
 
     }
 
     private func refreshPanel() {
         updateIcon()
         guard panelShown else { return }
-        floating?.render(panelState, status: status)
+        let state = panelState
+        var detail = status
+        if state == .blocked {
+            if !USBReceiver.hasPermission { detail = tr("请允许输入监控", "Input Monitoring") }
+            else if !testing && !AXIsProcessTrusted() { detail = tr("请允许辅助功能", "Allow Accessibility") }
+            else { detail = tr("请重新连接接收器", "Reconnect receiver") }
+        }
+        floating?.render(state, status: detail, seconds: seconds)
     }
 
     @objc func panelAction() {
@@ -145,7 +156,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menuApp = NSWorkspace.shared.frontmostApplication
             settings()
         case .off: toggle()
-        case .blocked, .waiting: retry()
+        case .blocked, .waiting: checkAccess()
         case .testing: test()
         case .ready, .check, .recording, .requested: press()
         }
@@ -195,6 +206,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func reset() {
+        feedback?.invalidate()
+        if !testing { item.button?.title = "" }
+        clock = SessionClock()
+        seconds = 0
         voice.reset()
         fn.reset()
         sessionWatch?.invalidate()
@@ -211,13 +226,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self, self.voice.observing else { timer.invalidate(); return }
                 let age = ProcessInfo.processInfo.systemUptime - start
-                if age < 300, let state = self.voice.activeState() {
-                    if self.transient != state {
+                let state = self.voice.activeState()
+                switch self.clock.sample(age: age, toolbar: state != nil) {
+                case .starting: break
+                case .active(let elapsed):
+                    if self.transient != state || self.seconds != elapsed {
                         self.transient = state
+                        self.seconds = elapsed
                         self.refreshPanel()
                     }
-                } else if self.transient == .recording(true) || self.transient == .recording(false) || age > 3 {
+                case .ended: self.reset()
+                case .unavailable, .expired:
                     self.reset()
+                    self.transient = .check
+                    self.show(age >= 300 ? tr("超时，请手动确认", "Timeout · Check app")
+                        : tr("未确认听写，检查快捷键", "Check shortcut"))
+                    self.item.button?.title = " !"
                 }
             }
         }
@@ -254,6 +278,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let id = app.bundleIdentifier
             let route = Route.select(id, systemOnly: systemOnly, rule: rule(for: id))
             let result = voice.trigger(target: app.processIdentifier, route: route, autoSend: auto && route == .codex)
+            clock = SessionClock()
+            seconds = 0
             transient = result.accepted ? .requested : .check
             show(result.message)
             watchSession()
@@ -262,7 +288,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             feedback = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.item.button?.title = ""
-                    if self?.transient == .requested {
+                    if self?.transient == .requested && self?.voice.observing == false {
                         self?.transient = nil
                         self?.refreshPanel()
                     }
@@ -321,7 +347,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusColor: NSColor {
         if !enabled && !testing { return .systemGray }
         if case .recording = transient { return .systemRed }
-        if !listening || !receiver.connected { return .systemOrange }
+        if transient == .check || !listening || !receiver.connected { return .systemOrange }
         return testing ? .systemIndigo : .systemGreen
     }
 
@@ -373,7 +399,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(testing ? tr("结束测试", "End test") : tr("测试按键", "Test button"), "waveform", #selector(test), testing)
         add(panelShown ? tr("隐藏悬浮窗", "Hide floating controls") : tr("显示悬浮窗", "Show floating controls"),
             "rectangle.on.rectangle", #selector(togglePanel))
-        if (enabled || testing) && (!listening || panelState == .blocked) {
+        if (enabled || testing) && (!listening || panelState == .blocked || panelState == .waiting) {
             add(tr("检查权限与连接…", "Check access and connection…"), "lock.open", #selector(checkAccess))
         }
         menu.addItem(.separator())
@@ -440,7 +466,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(!enabled, forKey: "enabled")
         configure(request: true)
     }
-    @objc func retry() { configure(request: true) }
+    func updatePanelMode() { floating?.updateMode() }
     @objc func useAuto() { defaults.set(false, forKey: "systemOnly"); reset() }
     @objc func useSystem() { defaults.set(true, forKey: "systemOnly"); reset() }
     @objc func changeDevice() {
@@ -473,13 +499,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         alert.messageText = "MicRelay " + version
         alert.informativeText = tr("""
-        悬浮窗左侧大按钮启用或切换听写，拖动文字可移动，点箭头收起或展开。暂停只关闭按键接管，× 只隐藏悬浮窗，可从菜单栏恢复。
+        悬浮窗左侧大按钮启用或切换听写，拖动文字可移动，点箭头收起或展开。默认空闲 5 秒收起，悬停展开。暂停只关闭按键接管，× 只隐藏悬浮窗，可从菜单栏恢复。
 
         点按菜单栏图标打开菜单。按住 Option 点按可启停，按住 Shift 点按可开始或结束按键测试。
 
         双击 Fn 默认关闭。只有系统释放该手势并单独启用后，双击才相当于短按一次。
 
-        首次启用请允许输入监控和辅助功能，按系统提示重开或选择授权并重新检查。测试模式只计数。
+        首次启用请允许输入监控和辅助功能，按系统提示重开或选择“检查权限与连接”。测试模式只计数。
 
         在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 使用 ⌘⇧D，其他应用使用系统听写，可从键盘设置启用系统听写。
 
@@ -489,7 +515,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Grant Input Monitoring and Accessibility when you enable control. Test mode only counts taps.
 
-        Option-click the icon to toggle control. Shift-click to test. Drag the panel text or use the arrow to collapse. Closing the panel does not disable the button.
+        Option-click the icon to toggle control. Shift-click to test. Drag the panel text or use the arrow to collapse. By default the panel collapses after 5s of inactivity and expands on hover. Closing it does not disable the button.
 
         Codex uses ⌘⇧D. Other apps use macOS Dictation. Double Fn is optional. Finish active dictation in the original app before quitting.
         """)
@@ -562,6 +588,48 @@ MainActor.assumeIsolated {
         let buttons = panel.contentView!.subviews.compactMap { $0 as? PanelButton }
         precondition(buttons.count == 5 && buttons.allSatisfy { $0.image != nil && !$0.acceptsFirstResponder })
     }
+    let small = NSSize(width: 106, height: 60)
+    let corner = NSRect(x: -1435, y: 33, width: 106, height: 60)
+    precondition(FloatingPanel.snap(corner, to: left) == left.origin)
+    let far = NSRect(x: 1324, y: 753, width: 106, height: 60)
+    precondition(FloatingPanel.snap(far, to: screen) == NSPoint(x: 1334, y: 764))
+    let middle = NSRect(x: 540, y: 430, width: 106, height: 60)
+    precondition(FloatingPanel.snap(middle, to: screen) == middle.origin)
+    for display in [left,screen] {
+        for x in [display.minX,display.maxX-small.width] {
+            for y in [display.minY,display.maxY-small.height] {
+                let initial = NSRect(origin: NSPoint(x:x,y:y),size:small)
+                let expanded = NSRect(origin: FloatingPanel.anchor(initial,size:size,screen:display),size:size)
+                precondition(display.contains(expanded))
+                precondition(FloatingPanel.anchor(expanded,size:small,screen:display) == initial.origin)
+            }
+        }
+    }
+    panel.render(.ready,status:"Test")
+    panel.collapseIfIdle(pointerInside:true)
+    precondition(!panel.compact)
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(panel.compact)
+    panel.render(.recording(true),status:"Test",seconds:61)
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact)
+    let texts = panel.contentView!.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
+    precondition(texts.contains { $0.stringValue.contains("01:01") })
+    panel.render(.blocked,status:"Access")
+    precondition(texts.contains { $0.stringValue == "Access" })
+    panel.render(.ready,status:"Test")
+    settings.automatic.state = .off
+    settings.changePanelMode()
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact && prefs.bool(forKey:"manualPanel"))
+    panel.toggleCompact()
+    panel.render(.recording(false),status:"Test")
+    precondition(panel.compact)
+    settings.automatic.state = .on
+    settings.changePanelMode()
+    panel.render(.testing(1),status:"Test")
+    panel.collapseIfIdle(pointerInside:false)
+    precondition(!panel.compact)
     first.useSystem()
     prefs.set(true, forKey: "submit")
     prefs.set(true, forKey: "enabled")
@@ -598,7 +666,7 @@ MainActor.assumeIsolated {
     precondition(secondSettings.help.action == #selector(Controller.help))
     precondition(secondSettings.fn.action == #selector(Preferences.changeFn))
     precondition(next.menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.title.isEmpty })
-    print("Menu, app rules, sleep/wake and preferences passed", Language.chinese ? "zh" : "en")
+    print("Menu, panel, app rules, sleep/wake and preferences passed", Language.chinese ? "zh" : "en")
     #else
     let controller = Controller()
     app.delegate = controller

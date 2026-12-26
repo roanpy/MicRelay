@@ -109,4 +109,30 @@ check(a.accept(pressed: false, at: 10.1))
 check(!a.accept(pressed: true, at: 11))
 a = PressFilter()
 check(!a.accept(pressed: false, at: 11.1))
+var clock = SessionClock()
+check(clock.sample(age: 0, toolbar: false) == .starting)
+check(clock.sample(age: 2.99, toolbar: false) == .starting)
+check(clock.sample(age: 3, toolbar: false) == .unavailable)
+check(clock.confirmedAt == nil)
+clock = SessionClock()
+check(clock.sample(age: 0.6, toolbar: true) == .active(0))
+check(clock.sample(age: 1.4, toolbar: true) == .active(0))
+check(clock.sample(age: 1.8, toolbar: true) == .active(1))
+check(clock.sample(age: 20, toolbar: false) == .ended)
+check(clock.sample(age: 300, toolbar: true) == .expired)
+check(SessionClock.stamp(0) == "00:00")
+check(SessionClock.stamp(59) == "00:59")
+check(SessionClock.stamp(60) == "01:00")
+check(SessionClock.stamp(299) == "04:59")
+for same in [false,true] {
+    for toolbar in [false,true] {
+        for armed in [false,true] {
+            for age in [-1.0,0.35,0.799,0.8,2,299.99,300,301] {
+                let choice = FollowUp.choose(sameFocus: same, toolbar: toolbar, armed: armed, age: age)
+                let valid = same && toolbar && [0.8,2,299.99].contains(age)
+                check(choice == (valid ? (armed ? .submit : .stop) : .cancel))
+            }
+        }
+    }
+}
 print("\(count) checks passed")
