@@ -89,19 +89,32 @@ enum MicMark {
         }
     }()
 
-    @MainActor static func badged(color: NSColor) -> NSImage {
-        let icon = appIcon
-        let image = NSImage(size: NSSize(width: 23, height: 22), flipped: false) { _ in
-            icon.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22))
-            NSColor.white.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 15, y: 0.5, width: 8, height: 8)).fill()
-            color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 16, y: 1.5, width: 6, height: 6)).fill()
+    // Let the status bar choose the foreground independently of the app theme.
+    @MainActor static let menuIcon: NSImage = {
+        let image = NSImage(size: NSSize(width: 22, height: 18), flipped: false) { _ in
+            draw(18, badge: false, ink: .black, small: true)
             return true
         }
-        image.isTemplate = false
-        image.accessibilityDescription = tr("MicRelay 带防风毛套的领夹麦克风", "MicRelay wireless clip-on microphone")
+        image.isTemplate = true
+        image.accessibilityDescription = tr("带防风毛套的领夹麦克风", "Wireless clip-on microphone")
         return image
+    }()
+}
+
+// Keep the state indicator in color without tinting the template or intercepting clicks.
+final class StatusDot: NSView {
+    var color: NSColor = .systemGray { didSet { needsDisplay = true } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let button = superview as? NSButton, let cell = button.cell else { return }
+        let rect = cell.imageRect(forBounds: button.bounds)
+        let center = convert(NSPoint(x: rect.maxX - 4, y: rect.midY + (button.isFlipped ? 5 : -5)), from: button)
+        let dot = NSRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)
+        NSColor.labelColor.setFill()
+        NSBezierPath(ovalIn: dot.insetBy(dx: -0.75, dy: -0.75)).fill()
+        color.setFill()
+        NSBezierPath(ovalIn: dot).fill()
     }
 }
 

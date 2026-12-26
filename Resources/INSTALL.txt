@@ -1,4 +1,4 @@
-MicRelay 1.0.1  ·  macOS 14+  ·  Apple Silicon / Intel
+MicRelay 1.0.2  ·  macOS 14+  ·  Apple Silicon / Intel
 
 本版本使用临时签名，未经 Apple 公证。macOS 可能阻止打开。
 请先核对来源与下载页提供的 SHA-256。若系统拦截，建议审查源码后在本机构建。

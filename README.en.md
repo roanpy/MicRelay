@@ -8,7 +8,7 @@ Use the link button on a DJI Mic Mini 2 transmitter to control dictation on your
 
 **[Download 1.0.0 and its checksum](https://github.com/roanpy/MicRelay/releases/tag/v1.0.0)** · macOS 14+ · Apple Silicon / Intel · English and Simplified Chinese, selected by system language.
 
-This guide shows the simplified menu in the 1.0.1 source build. The 1.0.0 download uses the previous menu.
+This guide shows the simplified menu in the 1.0.2 source build. The 1.0.0 download uses the previous menu.
 
 **Ad hoc signed. Not notarized by Apple.** macOS may block this build. Verify its origin and checksum. If blocked, review the source and build locally. Submission is off by default. Verify your setup in a non-sensitive conversation before relying on it.
 
@@ -34,7 +34,7 @@ The red dictation indicator requires a recognized Codex dictation toolbar in a s
 | ⇧ Shift-click the icon | Enter or leave button test mode. Only counts presses |
 | Tap the transmitter link button | Start dictation. Tap again to finish |
 
-Option-click and Shift-click work only on the menu bar icon. Opening its menu clears pending submission and blocks dictation triggers while the menu is open.
+The microphone adapts to the menu bar’s light or dark appearance while the status dot stays in color. Option-click and Shift-click work only on the menu bar icon. Opening its menu clears pending submission and blocks dictation triggers while the menu is open.
 
 <details>
 <summary>Preview the macOS menu</summary>

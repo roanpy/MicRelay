@@ -42,6 +42,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var fnEnabled: Bool { defaults.bool(forKey: "fnPair") }
     let voice = Dictation()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let statusDot = StatusDot()
     let menu = NSMenu()
     var status = tr("已关闭 · 保留原按键功能", "Off · Original button behavior")
     var testing = false
@@ -180,7 +181,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateIcon() {
         let button = item.button
-        button?.image = MicMark.badged(color: statusColor)
+        if let button, statusDot.superview !== button {
+            button.image = MicMark.menuIcon
+            button.imagePosition = .imageLeading
+            statusDot.frame = button.bounds
+            statusDot.autoresizingMask = [.width, .height]
+            button.addSubview(statusDot)
+        }
+        statusDot.color = statusColor
         button?.toolTip = "MicRelay · " + status + tr("\n⌥ 点按启停  ·  ⇧ 点按测试", "\n⌥ Click to toggle  ·  ⇧ Click to test")
         button?.setAccessibilityLabel("MicRelay，" + status)
         button?.title = testing ? " \(taps)" : ""
@@ -515,7 +523,11 @@ MainActor.assumeIsolated {
     precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
     precondition(first.menu.item(withTag: 101)?.title == first.status)
     precondition(first.menu.item(withTitle: tr("启用按键", "Enable button")) != nil)
-    precondition(first.item.button?.image?.isTemplate == false)
+    precondition(first.item.button?.image?.isTemplate == true)
+    precondition(!MicMark.appIcon.isTemplate)
+    precondition(first.statusDot.superview === first.item.button)
+    precondition(first.statusDot.hitTest(.zero) == nil)
+    precondition(first.statusDot.color == .systemGray)
     precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
     precondition(first.menu.items.filter { $0.badge != nil }.count == 2)
     precondition(first.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
