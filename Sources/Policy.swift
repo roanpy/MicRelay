@@ -1,9 +1,10 @@
 import Foundation
 
 enum AppRule: String, CaseIterable {
-    case inherit, system, disabled
+    case inherit, system, disabled, antigravity
     var title: String {
         switch self {
+        case .antigravity: return tr("原生听写（实验）", "Native (experimental)")
         case .inherit: return tr("跟随全局设置", "Use global setting")
         case .system: return tr("仅系统听写，手动发送", "macOS Dictation only")
         case .disabled: return tr("此应用停用听写", "Disable in this app")
@@ -12,9 +13,10 @@ enum AppRule: String, CaseIterable {
 }
 
 enum Route: String {
-    case codex, system, disabled
+    case codex, system, disabled, antigravity
     static func select(_ bundle: String?, systemOnly: Bool, rule: AppRule = .inherit) -> Route {
         if rule == .disabled { return .disabled }
+        if !systemOnly && rule == .antigravity && bundle == "com.google.antigravity" { return .antigravity }
         return !systemOnly && rule != .system && bundle == "com.openai.codex" ? .codex : .system
     }
 }
@@ -96,8 +98,8 @@ enum PanelState: Equatable {
     var display: (title: String, hint: String, icon: String) {
         switch self {
         case .excluded: return (tr("此应用停用", "App excluded"), tr("点按修改应用设置", "Edit app setting"), "hand.raised.fill")
-        case .off: return (tr("按键已关闭", "Control off"), tr("点按启用 MicRelay", "Click to enable"), "power")
-        case .waiting: return (tr("等待接收器", "No receiver"), tr("点按重新检查连接", "Click to reconnect"), "arrow.clockwise")
+        case .off: return (tr("快捷听写", "Dictation"), tr("点按切换听写", "Toggle dictation"), "power")
+        case .waiting: return (tr("无接收器", "No receiver"), tr("点按结束测试", "End test"), "arrow.clockwise")
         case .blocked: return (tr("需要检查", "Check access"), tr("点按授权或重试", "Click to grant or retry"), "lock.open")
         case .testing(let count): return (tr("按键测试 · \(count)", "Test · \(count)"), tr("点按结束测试", "Click to end test"), "checkmark")
         case .ready: return (tr("DJI 已连接", "DJI connected"), tr("点按切换听写", "Toggle dictation"), "mic.fill")
@@ -177,5 +179,43 @@ enum FollowUp: Equatable {
     static func choose(sameFocus: Bool, toolbar: Bool, armed: Bool, age: Double) -> Self {
         guard sameFocus, toolbar, age >= 0.8, age < 300 else { return .cancel }
         return armed ? .submit : .stop
+    }
+}
+
+enum Trigger: Equatable {
+    case receiver, panel, shortcut, fn
+
+    func allowed(suspended: Bool, testing: Bool, receiverReady: Bool, fnActive: Bool, registered: Bool) -> Bool {
+        guard !suspended else { return false }
+        guard !testing || self == .receiver else { return false }
+        switch self {
+        case .panel: return true
+        case .shortcut: return registered
+        case .fn: return fnActive
+        case .receiver: return receiverReady
+        }
+    }
+}
+
+enum CodexBinding {
+    static var usesDefault: Bool {
+        let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        let url = home.appendingPathComponent("keybindings.json")
+        do {
+            return unchanged(try Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return true
+        } catch { return false }
+    }
+
+    static func unchanged(_ data: Data) -> Bool {
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return false }
+        for row in rows {
+            guard let cmd = row["command"] as? String, let key = row["key"] as? String else { return false }
+            let parts = Set(key.lowercased().split(separator: "+").map(String.init))
+            if cmd.lowercased().contains("dictat") || (parts.contains("d") && parts.contains("shift")) { return false }
+        }
+        return true
     }
 }

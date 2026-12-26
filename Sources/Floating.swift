@@ -92,7 +92,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             b.action = action
             body.addSubview(b)
         }
-        button(mainButton, x: 12, size: 52, "power", tr("启用按键", "Enable mic button"), #selector(Controller.panelAction))
+        button(mainButton, x: 12, size: 52, "power", tr("切换听写", "Toggle dictation"), #selector(Controller.panelAction))
         button(secondary, x: 222, size: 32, "pause.fill", tr("暂停接管", "Disable mic button"), #selector(Controller.panelSecondary))
         button(more, x: 258, size: 32, "ellipsis", tr("更多设置", "More settings"), #selector(Controller.panelMenu(_:)))
         button(hide, x: 330, size: 32, "xmark", tr("隐藏悬浮窗", "Hide floating controls"), #selector(Controller.togglePanel))
@@ -248,7 +248,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         }
     }
 
-    func render(_ state: PanelState, status: String, seconds: Int = 0) {
+    func render(_ state: PanelState, status: String, seconds: Int = 0, dji: Bool = false) {
         let changed = self.state != state
         self.state = state
         if automatic, compact, changed || state == .check {
@@ -288,8 +288,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             : NSImage(systemSymbolName: action.icon, accessibilityDescription: action.hint)
         mainButton.toolTip = heading.stringValue + " · " + hint.stringValue
         mainButton.setAccessibilityLabel(action.hint)
-        let tip = state == .off ? tr("测试按键，不听写", "Test button without dictation") : tr("关闭接管，不结束已开始的听写", "Disable control. Active dictation continues.")
-        secondary.image = NSImage(systemSymbolName: state == .off ? "waveform" : "pause.fill",
+        let tip = !dji ? tr("测试按键，不听写", "Test button without dictation") : tr("关闭 DJI 按键，不结束已开始的听写", "Disable DJI. Active dictation continues.")
+        secondary.image = NSImage(systemSymbolName: !dji ? "waveform" : "pause.fill",
                                   accessibilityDescription: tip)
         secondary.setAccessibilityLabel(tip)
         secondary.toolTip = tip

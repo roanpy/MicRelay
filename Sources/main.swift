@@ -32,15 +32,44 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var panelState: PanelState {
-        if suspended || !enabled && !testing { return .off }
-        if !listening { return .blocked }
-        if !USBReceiver.hasPermission || (!testing && !AXIsProcessTrusted()) { return .blocked }
-        if testing { return receiver.connected ? .testing(taps) : .waiting }
+        if suspended { return .off }
+        if testing {
+            guard listening && USBReceiver.hasPermission else { return .blocked }
+            return receiver.connected ? .testing(taps) : .waiting
+        }
         if let transient { return transient }
-        if !receiver.connected { return .waiting }
         if rule(for: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) == .disabled { return .excluded }
-        return .ready
+        return listening && receiver.connected ? .ready : .off
     }
+
+    let shortcut = GlobalShortcut()
+    private var sessionTrigger: Trigger?
+
+    func setShortcut(_ key: Shortcut?) -> Bool {
+        if let key {
+            guard shortcut.replace(key) else { return false }
+            defaults.set([Int(key.code), Int(key.flags.rawValue)], forKey: "shortcut")
+            if suspended || testing { shortcut.stop() }
+        } else {
+            shortcut.stop()
+            defaults.removeObject(forKey: "shortcut")
+        }
+        reset()
+        return true
+    }
+
+    func syncKeyboard() {
+        fn.stop()
+        guard !suspended && !testing else { shortcut.stop(); return }
+        shortcut.action = { [weak self] in self?.press(.shortcut) }
+        if let key = Shortcut(defaults), !shortcut.replace(key) {
+            shortcut.stop()
+        }
+        if fnEnabled && AXIsProcessTrusted() {
+            fn.start { [weak self] in self?.press(.fn) }
+        }
+    }
+
     let fn = FnShortcut()
     var fnEnabled: Bool { defaults.bool(forKey: "fnPair") }
     let voice = Dictation()
@@ -64,7 +93,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.target = self
         item.button?.action = #selector(statusClick)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reset),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleepNow),
             name: NSWorkspace.willSleepNotification, object: nil)
@@ -85,6 +114,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openMenu()
         return true
+    }
+
+    @objc func appChanged() {
+        reset()
+        if fnEnabled || Shortcut(defaults) != nil { syncKeyboard() }
     }
 
     @objc func sleepNow() {
@@ -146,7 +180,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             else if !testing && !AXIsProcessTrusted() { detail = tr("请允许辅助功能", "Allow Accessibility") }
             else { detail = tr("请重新连接接收器", "Reconnect receiver") }
         }
-        floating?.render(state, status: detail, seconds: seconds)
+        floating?.render(state, status: detail, seconds: seconds, dji: enabled || testing)
     }
 
     @objc func panelAction() {
@@ -155,10 +189,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .excluded:
             menuApp = NSWorkspace.shared.frontmostApplication
             settings()
-        case .off: toggle()
-        case .blocked, .waiting: checkAccess()
+        case .off: press(.panel)
+        case .blocked: checkAccess()
+        case .waiting: test()
         case .testing: test()
-        case .ready, .check, .recording, .requested: press()
+        case .ready, .check, .recording, .requested: press(.panel)
         }
     }
 
@@ -210,6 +245,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !testing { item.button?.title = "" }
         clock = SessionClock()
         seconds = 0
+        sessionTrigger = nil
         voice.reset()
         fn.reset()
         sessionWatch?.invalidate()
@@ -246,7 +282,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { fn.stop(); receiver.stop() }
+    func applicationWillTerminate(_ notification: Notification) { shortcut.stop(); fn.stop(); receiver.stop() }
     func show(_ text: String) {
         feedback?.invalidate()
         status = text
@@ -258,12 +294,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var lastAction = -1.0
-    func press() {
-        guard listening, !suspended else { return }
+    func press(_ source: Trigger = .receiver) {
+        guard source.allowed(suspended: suspended, testing: testing, receiverReady: listening && (enabled || testing),
+                            fnActive: fnEnabled, registered: shortcut.current != nil) else { return }
         if testing {
             taps += 1
             show(tr("收到短按 \(taps) 次 · 未触发听写", "\(taps) taps · Test only"))
-        } else if enabled && !menuOpen && NSApp.modalWindow == nil {
+        } else if !menuOpen && NSApp.modalWindow == nil {
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastAction >= 0.35 else { return }
             lastAction = now
@@ -271,13 +308,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 reset()
                 return
             }
-            if !AXIsProcessTrusted() || !USBReceiver.hasPermission {
+            if source == .receiver && !USBReceiver.hasPermission {
                 configure()
+                return
+            }
+            if !AXIsProcessTrusted() {
+                reset()
+                transient = .check
+                show(tr("请允许辅助功能", "Allow Accessibility"))
+                _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+                watchPermission(input: false)
+                return
+            }
+            if let sessionTrigger, sessionTrigger != source {
+                reset()
+                transient = .check
+                show(tr("触发方式变化，手动结束", "Finish manually"))
                 return
             }
             let id = app.bundleIdentifier
             let route = Route.select(id, systemOnly: systemOnly, rule: rule(for: id))
             let result = voice.trigger(target: app.processIdentifier, route: route, autoSend: auto && route == .codex)
+            sessionTrigger = voice.observing ? source : nil
             clock = SessionClock()
             seconds = 0
             transient = result.accepted ? .requested : .check
@@ -298,14 +350,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func configure(request: Bool = false) {
-        fn.stop()
+        syncKeyboard()
         permissionWatch?.invalidate()
         permissionWatch = nil
         receiver.stop()
         listening = false
         reset()
         guard !suspended else { show(tr("已暂停 · 等待唤醒", "Paused until wake")); return }
-        guard enabled || testing else { show(tr("已关闭 · 保留原按键功能", "Off · Original button behavior")); return }
+        guard enabled || testing else {
+            if Shortcut(defaults) != nil && shortcut.current == nil && !suspended {
+                show(tr("快捷键冲突，请重新设置", "Shortcut unavailable"))
+            } else {
+                show(tr("DJI 已关闭 · 可独立听写", "DJI off · Dictation available"))
+            }
+            return
+        }
         guard USBReceiver.hasPermission else {
             show(tr("等待输入监控权限 · 授权后重新检查", "Allow Input Monitoring, then retry"))
             if request {
@@ -324,9 +383,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         receiver.productID = defaults.bool(forKey: "legacy") ? 0x4008 : 0x4011
         listening = receiver.start()
-        if listening && enabled && !testing && fnEnabled {
-            fn.start { [weak self] in self?.press() }
-        }
         updateIcon()
         refreshPanel()
     }
@@ -345,9 +401,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var statusColor: NSColor {
-        if !enabled && !testing { return .systemGray }
         if case .recording = transient { return .systemRed }
-        if transient == .check || !listening || !receiver.connected { return .systemOrange }
+        if transient == .check { return .systemOrange }
+        if !enabled && !testing { return .systemGray }
+        if !listening || !receiver.connected { return .systemOrange }
         return testing ? .systemIndigo : .systemGreen
     }
 
@@ -393,13 +450,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(row)
         }
         let model = defaults.bool(forKey: "legacy") ? "DJI 4008" : "DJI Mic Mini 2"
-        menu.addItem(header(model: model))
+        menu.addItem(header(model: enabled || testing ? model : (shortcut.current?.title ?? "macOS")))
         menu.addItem(.separator())
-        add(enabled ? tr("关闭按键", "Disable button") : tr("启用按键", "Enable button"), "power", #selector(toggle))
+        add(enabled ? tr("关闭 DJI 按键", "Disable DJI button") : tr("启用 DJI 按键", "Enable DJI button"), "power", #selector(toggle))
         add(testing ? tr("结束测试", "End test") : tr("测试按键", "Test button"), "waveform", #selector(test), testing)
         add(panelShown ? tr("隐藏悬浮窗", "Hide floating controls") : tr("显示悬浮窗", "Show floating controls"),
             "rectangle.on.rectangle", #selector(togglePanel))
-        if (enabled || testing) && (!listening || panelState == .blocked || panelState == .waiting) {
+        if (enabled || testing) && (!listening || !receiver.connected || !USBReceiver.hasPermission || (!testing && !AXIsProcessTrusted())) {
             add(tr("检查权限与连接…", "Check access and connection…"), "lock.open", #selector(checkAccess))
         }
         menu.addItem(.separator())
@@ -423,35 +480,47 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.center()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.runModal(for: panel)
+        if NSApp.isActive, let target = menuApp, !target.isTerminated,
+           target.processIdentifier != getpid() { target.activate(options: []) }
     }
 
-    @objc func fnSettings() {
+    func fnSettings() -> Bool {
         if fnEnabled {
             defaults.set(false, forKey: "fnPair")
             fn.stop()
             reset()
             show(tr("已关闭双击 Fn", "Double Fn is off"))
-            return
+            return false
         }
         let prompt = NSAlert()
         if FnShortcut.binding != .free {
-            prompt.messageText = tr("双击 Fn 已被占用或无法确认", "Double Fn is assigned or unavailable")
+            prompt.messageText = FnShortcut.nativeDoubleFn
+                ? tr("双击 Fn 正在用于系统听写", "Double Fn is used by macOS Dictation")
+                : tr("双击 Fn 已被占用或无法确认", "Double Fn is assigned or unavailable")
             prompt.informativeText = tr("保留系统设置即可继续使用原有听写。若要改由 MicRelay 处理，请到键盘设置将听写快捷键改为其他组合，并将单按 Fn 或地球仪键设为无操作。然后再次点此选项。", "Keep your current settings to use native dictation. To switch, change the Dictation shortcut in Keyboard settings and set a single Fn or Globe press to Do Nothing. Then try again.")
             prompt.addButton(withTitle: tr("保留原设置", "Keep settings"))
             prompt.addButton(withTitle: tr("打开键盘设置", "Keyboard settings"))
-            if prompt.runModal() == .alertSecondButtonReturn,
+            prompt.addButton(withTitle: tr("设置其他快捷键", "Choose another shortcut"))
+            let choice = prompt.runModal()
+            if choice == .alertThirdButtonReturn { return true }
+            if choice == .alertSecondButtonReturn,
                let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
                 NSWorkspace.shared.open(url)
             }
-            return
+            return false
         }
         prompt.messageText = tr("启用双击 Fn 控制听写？", "Use double Fn for dictation?")
-        prompt.informativeText = tr("请确认其他工具未占用该手势。仅按键接管开启时监听修饰键变化，双击等同短按一次。若开启 Codex 再按提交，第二组双击可能提交当前消息。", "Check other apps for conflicts. Modifier changes are monitored only while control is on. Two Fn taps act as one press. Another pair may submit in Codex if you enabled submission.")
+        prompt.informativeText = tr("请确认其他工具未占用该手势。双击 Fn 可独立听写，无需 DJI。只监听修饰键变化。若开启 Codex 再按提交，第二组双击可能提交当前消息。", "Check other apps for conflicts. Double Fn works without DJI and observes only modifier changes. Another pair may submit in Codex if you enabled submission.")
         prompt.addButton(withTitle: tr("取消", "Cancel"))
         prompt.addButton(withTitle: tr("启用", "Enable"))
-        guard prompt.runModal() == .alertSecondButtonReturn, FnShortcut.binding == .free else { return }
+        guard prompt.runModal() == .alertSecondButtonReturn, FnShortcut.binding == .free else { return false }
         defaults.set(true, forKey: "fnPair")
-        configure()
+        syncKeyboard()
+        if !AXIsProcessTrusted() {
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            watchPermission(input: false)
+        }
+        return false
     }
 
     @objc func privacy() {
@@ -499,25 +568,25 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         alert.messageText = "MicRelay " + version
         alert.informativeText = tr("""
-        悬浮窗左侧大按钮启用或切换听写，拖动文字可移动，点箭头收起或展开。默认空闲 5 秒收起，悬停展开。暂停只关闭按键接管，× 只隐藏悬浮窗，可从菜单栏恢复。
+        悬浮窗左侧大按钮可独立切换听写，拖动文字可移动，点箭头收起或展开。默认空闲 5 秒收起，悬停展开。暂停只关闭按键接管，× 只隐藏悬浮窗，可从菜单栏恢复。
 
         点按菜单栏图标打开菜单。按住 Option 点按可启停，按住 Shift 点按可开始或结束按键测试。
 
-        双击 Fn 默认关闭。只有系统释放该手势并单独启用后，双击才相当于短按一次。
+        自定义快捷键与双击 Fn 都无需 DJI。双击 Fn 默认关闭。只有系统释放该手势并单独启用后，双击才相当于短按一次。
 
-        首次启用请允许输入监控和辅助功能，按系统提示重开或选择“检查权限与连接”。测试模式只计数。
+        听写需要辅助功能。使用 DJI 按键还需输入监控。测试模式只计数。
 
-        在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 使用 ⌘⇧D，其他应用使用系统听写，可从键盘设置启用系统听写。
+        在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 优先使用听写按钮，其他应用默认使用系统听写，可从键盘设置启用系统听写。
 
         关闭或退出会释放接收器。已开始的听写请在原应用中结束。登录启动和提交选项分别保存。
         """, """
         Tap the transmitter once to start and again to finish. Holding it may start hardware pairing.
 
-        Grant Input Monitoring and Accessibility when you enable control. Test mode only counts taps.
+        Dictation needs Accessibility. DJI buttons also need Input Monitoring. Test mode only counts taps.
 
         Option-click the icon to toggle control. Shift-click to test. Drag the panel text or use the arrow to collapse. By default the panel collapses after 5s of inactivity and expands on hover. Closing it does not disable the button.
 
-        Codex uses ⌘⇧D. Other apps use macOS Dictation. Double Fn is optional. Finish active dictation in the original app before quitting.
+        Codex uses its dictation button first. Other apps default to macOS Dictation. A custom shortcut, the floating button and optional double Fn work without DJI. Finish active dictation in the original app before quitting.
         """)
         alert.addButton(withTitle: tr("关闭", "Close"))
         alert.addButton(withTitle: tr("查看 GitHub 发布记录", "View GitHub releases"))
@@ -541,6 +610,17 @@ MainActor.assumeIsolated {
     precondition(!first.enabled && !first.auto && !first.listening && !first.fnEnabled)
     print("System Fn availability:", FnShortcut.binding)
     let settings = Preferences(owner: first, app: nil)
+    precondition(Shortcut.keys.count == 37 && Shortcut.keys[46] == "M")
+    precondition(Shortcut(code: 46, flags: [.command]) == nil)
+    precondition(Shortcut(code: 36, flags: [.command,.option]) == nil)
+    precondition(Shortcut(code: 2, flags: [.command,.shift])!.reserved)
+    precondition(Shortcut(code: 46, flags: [.command,.option])!.title == "⌥⌘M")
+    settings.beginRecording()
+    settings.capture(2, flags: [.command,.shift])
+    precondition(Shortcut(prefs) == nil)
+    settings.capture(53, flags: [])
+    precondition(Shortcut(prefs) == nil)
+    precondition(!first.enabled && first.shortcut.current == nil)
     precondition(settings.submit.isEnabled && settings.submit.state == .off)
     precondition(settings.fn.state == .off && settings.rule.isEnabled == false)
     precondition(first.menu.items.filter { $0.action != nil }.count == 5)
@@ -548,7 +628,7 @@ MainActor.assumeIsolated {
     precondition(first.menu.items.allSatisfy { $0.submenu == nil })
     precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
     precondition(first.menu.item(withTag: 101)?.title == first.status)
-    precondition(first.menu.item(withTitle: tr("启用按键", "Enable button")) != nil)
+    precondition(first.menu.item(withTitle: tr("启用 DJI 按键", "Enable DJI button")) != nil)
     precondition(first.item.button?.image?.isTemplate == true)
     precondition(!MicMark.appIcon.isTemplate)
     precondition(first.statusDot.superview === first.item.button)
@@ -648,7 +728,7 @@ MainActor.assumeIsolated {
     secondSettings.changeRoute()
     precondition(next.systemOnly && !secondSettings.submit.isEnabled)
     next.press()
-    precondition(next.status.hasPrefix(tr("已关闭", "Off")))
+    precondition(next.status.hasPrefix(tr("DJI 已关闭", "DJI off")))
     next.setRule(.disabled, for: "example.test")
     precondition(next.rule(for: "example.test") == .disabled && next.rule(for: "example.other") == .inherit)
     next.setRule(.system, for: "example.test")
@@ -659,7 +739,7 @@ MainActor.assumeIsolated {
     precondition(!next.listening && !next.testing)
     next.wake()
     RunLoop.current.run(until: Date().addingTimeInterval(1))
-    precondition(!next.listening && next.status.hasPrefix(tr("已关闭", "Off")))
+    precondition(!next.listening && next.status.hasPrefix(tr("DJI 已关闭", "DJI off")))
     precondition(!TriggerResult.rejected("OK").accepted && TriggerResult.requested("OK").accepted)
     precondition(next.voice.trigger(target: getpid(), route: .disabled, autoSend: true).accepted == false)
     precondition(!next.voice.observing)

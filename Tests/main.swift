@@ -135,4 +135,25 @@ for same in [false,true] {
         }
     }
 }
+check(Route.select("com.google.antigravity", systemOnly: false, rule: .antigravity) == .antigravity)
+check(Route.select("com.google.antigravity", systemOnly: true, rule: .antigravity) == .system)
+check(Route.select("com.example.terminal", systemOnly: false, rule: .antigravity) == .system)
+check(CodexBinding.unchanged(Data("[]".utf8)))
+check(!CodexBinding.unchanged(Data("invalid".utf8)))
+check(!CodexBinding.unchanged(Data(#"[{"command":"composer.toggleDictation","key":"ctrl+k"}]"#.utf8)))
+check(!CodexBinding.unchanged(Data(#"[{"command":"other","key":"cmd+shift+d"}]"#.utf8)))
+check(CodexBinding.unchanged(Data(#"[{"command":"other","key":"cmd+j"}]"#.utf8)))
+for source in [Trigger.receiver, .fn, .shortcut, .panel] {
+    for flags in 0..<32 {
+        let paused = flags & 1 != 0, test = flags & 2 != 0, usb = flags & 4 != 0
+        let fn = flags & 8 != 0, key = flags & 16 != 0
+        let result = source.allowed(suspended: paused, testing: test, receiverReady: usb, fnActive: fn, registered: key)
+        switch source {
+        case .panel: check(result == (!paused && !test))
+        case .receiver: check(result == (!paused && usb))
+        case .shortcut: check(result == (!paused && !test && key))
+        case .fn: check(result == (!paused && !test && fn))
+        }
+    }
+}
 print("\(count) checks passed")

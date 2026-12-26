@@ -100,6 +100,28 @@ struct Focus: Equatable {
         return nodes[index]
     }
 
+    // Search only the editor row and one adjacent button group. Never press a
+    // generic microphone, voice call, send button or a terminal shortcut.
+    func dictationButton(labels: Set<String>) -> AXUIElement? {
+        guard attr(editor, kAXRoleAttribute) as? String == "AXTextArea",
+              let parent = element(editor, kAXParentAttribute) else { return nil }
+        let row = children(parent)
+        guard row.count <= 16, row.filter({ attr($0, kAXRoleAttribute) as? String == "AXTextArea" }).count == 1 else { return nil }
+        let groups = row.filter { attr($0, kAXRoleAttribute) as? String == "AXGroup" }
+        let buttons = (row + groups.flatMap(children)).filter {
+            attr($0, kAXRoleAttribute) as? String == "AXButton" &&
+            labels.contains(attr($0, kAXDescriptionAttribute) as? String ?? "")
+        }
+        return buttons.count == 1 ? buttons.first : nil
+    }
+
+    func invoke(_ button: AXUIElement, labels: Set<String>) -> Bool {
+        guard attr(button, kAXEnabledAttribute) as? Bool == true,
+              let again = dictationButton(labels: labels), CFEqual(button, again),
+              Focus.current() == self else { return false }
+        return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }
+
     func submit(age: Double) -> Bool {
         guard let send = dictationSend(),
               Submit.allowed(enabled: true, sameFocus: self == Focus.current(), age: age, matches: 1),
@@ -153,6 +175,14 @@ final class Dictation {
         case .system:
             reset()
             return systemDictation(focus)
+        case .antigravity:
+            reset()
+            let labels: Set<String> = ["Start dictation", "Stop dictation", "Start voice input", "Stop voice input",
+                "Start voice dictation", "Stop voice dictation", "开始听写", "停止听写", "开始语音输入", "停止语音输入"]
+            guard app.bundleIdentifier == "com.google.antigravity",
+                  let button = focus.dictationButton(labels: labels), focus.invoke(button, labels: labels)
+            else { return .rejected(tr("请检查原生听写按钮", "Check dictation button")) }
+            return .requested(tr("原生听写 · 手动发送", "Send manually"))
         case .codex:
             guard let focus = focus.composer(), focus.restoreFocus() else {
                 reset()
@@ -177,15 +207,24 @@ final class Dictation {
                 case .stop: break
                 }
             }
-            guard Focus.current() == focus,
-                  let down = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: false)
-            else { reset(); return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }
             let eligible = starting && autoSend && focus.canArm
-            guard Focus.current() == focus else { return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }
-            for event in [down, up] {
-                event.flags = [.maskCommand, .maskShift]
-                event.postToPid(pid)
+            let labels: Set<String> = starting ? ["听写", "Dictate", "聽寫"] : ["Stop dictation", "停止听写", "停止聽寫"]
+            if let button = focus.dictationButton(labels: labels) {
+                guard focus.invoke(button, labels: labels) else {
+                    return .rejected(tr("请检查听写按钮", "Check dictation button"))
+                }
+            } else {
+                // A custom binding is never blindly replayed as a key event.
+                guard !starting, focus.dictationSend() != nil, CodexBinding.usesDefault,
+                      let down = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: false),
+                      Focus.current() == focus else {
+                    return .rejected(tr("请手动控制听写", "Use Codex controls"))
+                }
+                for event in [down, up] {
+                    event.flags = [.maskCommand, .maskShift]
+                    event.postToPid(pid)
+                }
             }
             if !starting { return .requested(tr("停止请求 · 手动发送", "Stop · Send manually")) }
             observed = (focus, now, eligible)
