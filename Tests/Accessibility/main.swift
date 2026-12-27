@@ -127,7 +127,7 @@ if CommandLine.arguments.dropFirst().first == "--fixture" {
     }
     window.orderFrontRegardless()
     _ = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { _ in NSApp.terminate(nil) }
-    app.run()
+    runFixture(app)
     exit(0)
 }
 
@@ -137,6 +137,7 @@ func property(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
     return result
 }
 
+requireFixtureSession()
 guard AXIsProcessTrusted() else {
     print("Accessibility unavailable. No permission requested. AX tests did not run.")
     exit(2)

@@ -84,7 +84,13 @@ struct MicrophoneRouter {
         let choice = mode.resolve(source, devices: inputs)
         guard case .select(let wanted) = choice else { return choice }
         guard let original, allowed(), !Task.isCancelled, current() == original else { return .blocked(.changed) }
-        guard original != wanted else { return choice }
+        func verifiedChoice() -> MicChoice {
+            guard let latest = devices(), mode.resolve(source, devices: latest) == choice,
+                  allowed(), !Task.isCancelled, current() == wanted else { return .blocked(.changed) }
+            return choice
+        }
+        // The default ID can outlive a device disappearing from enumeration.
+        guard original != wanted else { return verifiedChoice() }
         guard select(wanted) else { return .blocked(.unavailable) }
         var matched = false
         for _ in 0..<12 {
@@ -92,11 +98,7 @@ struct MicrophoneRouter {
             guard allowed(), !Task.isCancelled else { return .blocked(.changed) }
             let observed = current()
             if observed == wanted {
-                if matched {
-                    guard let latest = devices(), mode.resolve(source, devices: latest) == choice,
-                          current() == wanted else { return .blocked(.changed) }
-                    return choice
-                }
+                if matched { return verifiedChoice() }
                 matched = true
             } else if matched || (observed != nil && observed != original) { return .blocked(.changed) }
         }

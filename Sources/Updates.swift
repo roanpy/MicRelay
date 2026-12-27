@@ -50,8 +50,10 @@ struct BetaUpdate {
         let dmg = root.appendingPathComponent("MicRelay-\(next)-beta-build\(number)-universal.dmg")
         let sum = dmg.appendingPathExtension("sha256")
         func asset(_ url: URL) -> Release.Asset? {
-            release.assets.first { $0.name == url.lastPathComponent && $0.state == "uploaded" &&
-                $0.browser_download_url == url.absoluteString }
+            let matches = release.assets.filter { $0.name == url.lastPathComponent }
+            guard matches.count == 1, let item = matches.first, item.state == "uploaded",
+                  item.browser_download_url == url.absoluteString else { return nil }
+            return item
         }
         guard asset(sum) != nil, let hash = asset(dmg)?.digest,
               hash.wholeMatch(of: #/sha256:[a-f0-9]{64}/#) != nil else { throw Failure.incomplete }

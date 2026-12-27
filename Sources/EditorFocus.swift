@@ -137,11 +137,17 @@ struct Focus: Equatable {
             guard remaining >= 0 else { return [] }
             var next: [AXUIElement] = []
             for node in level {
-                switch attr(node, kAXRoleAttribute) as? String {
+                // A lost role could hide a second editor or action.
+                guard let role = attr(node, kAXRoleAttribute) as? String else { return [] }
+                switch role {
                 case "AXTextArea", "AXTextField": if !CFEqual(node,editor) { return [] }
                 case "AXButton": result.append(node)
                 case "AXGroup":
-                    if depth < 2 { next += children(node) }
+                    if depth < 2 {
+                        guard let items = attr(node, kAXChildrenAttribute) as? [AXUIElement],
+                              items.count <= remaining - next.count else { return [] }
+                        next += items
+                    }
                 default: break
                 }
             }
@@ -348,12 +354,19 @@ struct Focus: Equatable {
     var plainWindow: Bool { Self.isPlain(window) }
 
     static func isPlain(_ window: AXUIElement) -> Bool {
-        ComposerWindow.allows(role:attr(window,kAXRoleAttribute) as? String,
-                              subrole:attr(window,kAXSubroleAttribute) as? String,
-                              modal:attr(window,kAXModalAttribute) as? Bool,
-                              hasSheet:children(window).contains {
-                                  ["AXSheet","AXDialog"].contains(attr($0,kAXRoleAttribute) as? String ?? "")
-                              })
+        inspectWindow(window, read: attr)
+    }
+
+    // Missing child data cannot prove that a sheet is absent.
+    static func inspectWindow(_ window: AXUIElement, read: (AXUIElement, String) -> CFTypeRef?) -> Bool {
+        guard let nodes = read(window, kAXChildrenAttribute) as? [AXUIElement], !nodes.isEmpty else { return false }
+        return ComposerWindow.allows(role: read(window, kAXRoleAttribute) as? String,
+                                     subrole: read(window, kAXSubroleAttribute) as? String,
+                                     modal: read(window, kAXModalAttribute) as? Bool,
+                                     hasSheet: nodes.contains {
+            guard let role = read($0, kAXRoleAttribute) as? String else { return true }
+            return role == "AXSheet" || role == "AXDialog"
+        })
     }
 
     func current(in app: NativeApp) -> Bool {

@@ -317,15 +317,15 @@ final class Dictation {
             (!task.gate.submit || auto) && VoiceTarget.front?.bundleIdentifier == NativeApp.codex.rawValue
         guard intact else { return fail(tr("输入或权限已变，未发送", "Input changed · Not sent")) }
         guard let current = Focus.current() else {
-            if task.review == nil && elapsed < 0.5 {
-                task.gate = StopGate(submit: task.gate.submit)
+            if !task.gate.sawCandidate && task.review == nil && elapsed < 0.5 {
+                task.gate.restartStability()
                 pending = task
                 return nil
             }
             return fail(tr("焦点不可用，未发送", "No focus · Not sent"))
         }
         if current != focus {
-            guard task.review == nil, elapsed < 2, focus.plainWindow, focus.ancestorFocused(current) else {
+            guard !task.gate.sawCandidate, task.review == nil, elapsed < 2, focus.plainWindow, focus.ancestorFocused(current) else {
                 return fail(tr("焦点已变，未发送", "Focus changed · Not sent"))
             }
             if !task.triedFocus && elapsed >= 0.35 && focus.stopped && task.gate.submit {
@@ -333,7 +333,7 @@ final class Dictation {
                 // The next stop tick verifies focus. Do not stall the main loop.
                 _ = focus.requestFocus(from: current)
             }
-            task.gate = StopGate(submit: task.gate.submit)
+            task.gate.restartStability()
             pending = task
             return nil
         }
@@ -356,7 +356,7 @@ final class Dictation {
             guard task.action == action?.kind, task.intent == intent else { return fail(tr("操作已变，未发送", "Action changed · Not sent")) }
             if !CFEqual(previous, send) {
                 // A remounted button must independently pass the entire stability period.
-                task.gate = StopGate(submit: task.gate.submit)
+                task.gate.restartStability()
             }
         }
         if let action { task.action = action.kind; task.intent = intent; task.send = action.button }

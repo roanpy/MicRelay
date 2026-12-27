@@ -57,6 +57,19 @@ func runAppSmokeTests() {
     let prefs = UserDefaults(suiteName: suite)!
     defer { prefs.removePersistentDomain(forName: suite) }
     testRuntimeGuards()
+    let probeWindow = AXUIElementCreateApplication(getpid())
+    let probeChild = AXUIElementCreateSystemWide()
+    for role: String? in [nil, "AXSheet", "AXDialog", "AXGroup"] {
+        for present in [false, true] {
+            let plain = Focus.inspectWindow(probeWindow) { node, key in
+                if key == kAXChildrenAttribute { return present ? [probeChild] as CFArray : nil }
+                guard key == kAXRoleAttribute else { return nil }
+                if CFEqual(node, probeWindow) { return "AXWindow" as CFString }
+                return role.map { $0 as CFString }
+            }
+            precondition(plain == (present && role == "AXGroup"))
+        }
+    }
     testReleaseSelection()
     testUpdateThrottle()
     testUpdateReminder(prefs)
@@ -588,6 +601,13 @@ private func testReleaseSelection() {
                  release("v0.9.9-beta.9"), release(tag)]
     do { _ = try lookup([release(tag), release("v0.9.10-beta.45")]); preconditionFailure("Duplicate build") }
     catch BetaUpdate.Failure.incomplete {} catch { preconditionFailure("Unexpected failure") }
+    let assets = release(tag)["assets"] as! [[String: String]]
+    for asset in assets {
+        var duplicate = release(tag)
+        duplicate["assets"] = assets + [asset]
+        do { _ = try lookup([duplicate]); preconditionFailure("Duplicate asset") }
+        catch BetaUpdate.Failure.incomplete {} catch { preconditionFailure("Unexpected failure") }
+    }
     let chosen = try! lookup(mixed)
     precondition(chosen?.build == 45 && chosen?.download.host == "github.com")
     precondition(chosen?.digest.count == 64 && chosen?.checksum.lastPathComponent.hasSuffix(".dmg.sha256") == true)

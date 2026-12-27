@@ -189,10 +189,11 @@ if CommandLine.arguments.contains("--fixture") {
         }
     }
     _ = Timer.scheduledTimer(withTimeInterval: 21, repeats: false) { _ in exit(4) }
-    app.run()
+    runFixture(app)
     exit(0)
 }
 
+requireFixtureSession()
 guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); exit(2) }
 // Only the parent reads binding preferences. Never use or mutate a real Codex home.
 let home = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixture-" + UUID().uuidString)
@@ -520,6 +521,7 @@ let passed = try MainActor.assumeIsolated {
     // Drain them between cases. Report every failed scenario without retries.
     var failures: [String] = []
     for name in cases {
+        requireFixtureSession { try? FileManager.default.removeItem(at: home) }
         let passed = try autoreleasepool { try run(name) }
         if !passed { failures.append(name) }
     }

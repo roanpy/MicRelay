@@ -801,6 +801,11 @@ private func testMicrophones(_ ui: Preferences, _ owner: Controller) {
         precondition(result == .select(11) && writes == [11] && checks == 3)
         let repeated = await router.prepare(.builtIn, source: .receiver, original: 11, allowed: { true })
         precondition(repeated == .select(11) && writes == [11])
+        var enumerations = 0
+        router.devices = { enumerations += 1; return enumerations == 1 ? both : [] }
+        let vanished = await router.prepare(.builtIn, source: .fn, original: 11, allowed: { true })
+        precondition(vanished == .blocked(.changed) && writes == [11])
+        router.devices = { devices }
         router.pause = { id = 33 }
         let changed = await router.prepare(.preferDJI, source: .fn, original: 11, allowed: { true })
         precondition(changed == .blocked(.changed) && writes == [11,22])

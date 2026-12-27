@@ -218,6 +218,26 @@ for label in ["移除附件", "Remove attachment", "移除文件", "Remove image
     check(ComposerPolicy.manualReason(count:0,controls:["听写",label]) == .attachment)
     check(!StopGate.validRow(["听写","发送",label]))
 }
+for remounted in [false, true] {
+    var gate = StopGate(submit: true)
+    check(gate.sample(elapsed: 0.1, unchanged: true, stopped: true, count: 4, sendReady: true) == .wait)
+    if remounted { gate.restartStability() }
+    check(gate.sample(elapsed: 0.2, unchanged: true, stopped: true, count: nil, sendReady: false) == .wait)
+    check(gate.sample(elapsed: 0.3, unchanged: true, stopped: false, count: nil, sendReady: false) == .cancel)
+    for time in [0.4, 1.0] {
+        check(gate.sample(elapsed: time, unchanged: true, stopped: true, count: 4, sendReady: true) == .cancel)
+    }
+}
+for stalled in [0.05, 1.1, 4.8] {
+    var gate = StopGate(submit: true)
+    check(gate.sample(elapsed: 0.1, unchanged: true, stopped: true, count: 4, sendReady: true) == .wait)
+    check(gate.sample(elapsed: stalled, unchanged: true, stopped: true, count: 4, sendReady: true) == .cancel)
+}
+var remount = StopGate(submit: true)
+check(remount.sample(elapsed: 0.1, unchanged: true, stopped: true, count: 4, sendReady: true) == .wait)
+remount.restartStability()
+check(remount.sample(elapsed: 0.7, unchanged: true, stopped: true, count: 4, sendReady: true) == .wait)
+check(remount.sample(elapsed: 1.3, unchanged: true, stopped: true, count: 4, sendReady: true) == .send)
 var corrected = StopGate(submit: true)
 for (time, revision, expected) in [(0.1, UInt64(0), StopGate.Outcome.wait), (0.6, 1, .wait), (1, 1, .wait), (1.1, 1, .send)] {
     check(corrected.sample(elapsed: time, unchanged: true, stopped: true, count: 2, sendReady: true, revision: revision) == expected)
@@ -433,6 +453,10 @@ func tap(_ t: Double, _ duration: Double = 0.08, _ keys: UInt32 = 0, _ modified:
     _ = pair.observe(fn: true, pressed: true, modified: modified, time: t, keys: keys)
     return pair.observe(fn: true, pressed: false, modified: modified, time: t+duration, keys: keys)
 }
+check(!pair.observe(fn: true, pressed: true, modified: false, time: 0, keys: 0))
+check(!tap(0.5))
+check(!tap(0.7))
+pair = FnPair()
 check(!tap(1))
 check(tap(1.24))
 check(!tap(2))

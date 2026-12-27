@@ -1,5 +1,17 @@
 # MicRelay 跨应用操作与验收计划
 
+## Build 56
+
+**窗口检查**　无法读取窗口子控件、窗口内控件角色或输入框附近的按钮组时，MicRelay 不再根据残缺的控件列表判断可以提交。请检查原窗口是否有弹窗或录音波形，核对文字后再操作。
+
+**Window checks**　When the window hierarchy, child roles or nearby control groups are unavailable, MicRelay does not authorize submission based on a partial list. Check the original window for a dialog or active recording and review the text before proceeding.
+
+## Build 55
+
+**停止后保护**　首次同时看到已停止、有效文字长度和可用提交动作后，如果焦点或停止状态丢失，或稳定性检查相隔至少 0.9 秒，取消本轮自动提交。按钮重新加载时重新计时，不会清除已看到可提交内容的记录。请核对原对话后再决定是否手动发送。
+
+**After stopping** the first actionable transcript starts protected observation. Losing focus or stopped status, or a sampling gap of at least 0.9 seconds during stabilization, cancels submission. A remounted button restarts the quiet interval without resetting the session history. Check the original conversation before sending manually.
+
 ## Build 54
 
 **仅停止也能恢复**　关闭自动发送或使用「仅测试启停」时，已确认的 Codex 录音也允许一次短暂的焦点缺失。下一次采样须在一秒内找回同一窗口的原输入框，期间不能有新的键盘或鼠标输入。恢复后只允许停止，文字留给你检查。启动时已出现焦点缺失的会话不会再获得一次宽限。若切换窗口、超时或再次失焦，请在原对话检查波形，必要时手动停止。

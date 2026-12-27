@@ -1,5 +1,15 @@
 # MicRelay · 兼容性与验收 / Compatibility and verification
 
+## Build 55 / 56
+
+Build 56 为本地部署版。Apple Silicon 上 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟场景通过。测试子进程运行时请求及时调度，保留原超时和断言。生产代码在窗口子控件或相邻控件角色读取不全时拒绝自动提交。
+
+Build 55 锁屏时无法识别模拟窗口。解锁后两次完整模拟分别通过 74/76 和 75/76，回执判定两例和冷启动一例有间歇失败，定向复测分别通过 8/8 和 5/5。Build 56 的整轮通过不能证明间歇问题已消失。未测试真人按键、真实投递、物理睡眠或 Intel 运行。
+
+Build 56 passed 3,852 policy checks, both UI languages, 39 isolated controls and all 76 synthetic flows on Apple Silicon. The fixture requests responsive scheduling without changing timeouts or assertions. The app rejects incomplete window and nearby control data.
+
+Build 55 could not access test windows while locked. Two unlocked runs passed 74/76 and 75/76. Two receipt scenarios and one cold start were intermittent, with focused reruns passing 8/8 and 5/5. A clean Build 56 run does not establish long-term reliability. Physical triggers, live delivery, hardware sleep and Intel execution remain unverified.
+
 ## Build 54
 
 Apple Silicon 本地验证通过 3,830 项策略检查、中英文界面冒烟测试、39 个隔离控件和 76 个模拟跨进程场景。新增手动模式失焦用例，恢复后仅停止一次，未触发提交。未验证真实设备、实际发送或 Intel 运行效果。

@@ -177,8 +177,12 @@ enum ComposerPolicy {
 struct StopGate {
     enum Outcome: Equatable { case wait, manual, cancel, send }
     let submit: Bool
+    private var lastSample: Double?
     private var stableRevision: UInt64 = 0
+    // Losing readiness restarts the quiet period, never the recording lifecycle.
+    private(set) var sawCandidate = false
     private var stableCount: Int?
+    mutating func restartStability() { stableCount = nil }
     private var since: Double = 0
     private var finished = false
 
@@ -198,8 +202,14 @@ struct StopGate {
             finished = true
             return .cancel
         }
+        // Like ReviewGate, do not count a stalled run loop as observed stability.
+        if let lastSample, sawCandidate, !(0..<0.9).contains(elapsed - lastSample) {
+            finished = true
+            return .cancel
+        }
+        lastSample = elapsed
         guard stopped else {
-            if stableCount != nil { finished = true; return .cancel }
+            if sawCandidate { finished = true; return .cancel }
             return .wait
         }
         guard submit else { finished = true; return .manual }
@@ -207,6 +217,7 @@ struct StopGate {
             stableCount = nil
             return .wait
         }
+        sawCandidate = true
         if stableCount != count || stableRevision != revision {
             stableRevision = revision
             stableCount = count
@@ -262,7 +273,9 @@ struct FnPair {
         if let now = receivedAt, !(0..<1).contains(now - time) { self = FnPair(); return false }
         guard fn && !modified else { self = FnPair(); return false }
         if pressed {
-            if down != nil || count != keys { released = nil }
+            // A repeated down must not turn the tail of a hold into a new tap.
+            guard down == nil else { self = FnPair(); return false }
+            if count != keys { released = nil }
             down = time
             count = keys
             return false

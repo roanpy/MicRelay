@@ -11,5 +11,5 @@ case "${2:-synthetic}" in
   *) exit 2 ;;
 esac
 swiftc "${flags[@]}" -target "$arch-apple-macosx14.0" Sources/{Language,Policy,AppRules,ReceiverProfile,EditorFocus,SystemDictation,CodexBinding,Receipt,FnShortcut,EditorChanges,Dictation,Target}.swift \
-  Tests/AsyncHarness.swift Tests/Flow/main.swift -o ".build/flow-test-$arch"
+  Tests/FixtureSession.swift Tests/AsyncHarness.swift Tests/Flow/main.swift -o ".build/flow-test-$arch"
 ".build/flow-test-$arch"
