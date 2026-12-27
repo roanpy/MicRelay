@@ -3,19 +3,21 @@ import AppKit
 /// The sidebar uses real buttons so keyboard focus and VoiceOver work without
 /// replacing the panel's first responder or intercepting shortcuts.
 enum SettingsPage: Int, CaseIterable {
-    case general, apps, actions
+    case general, apps, actions, access
     var title: String {
         switch self {
         case .general: return tr("常用", "General")
         case .apps: return tr("应用规则", "App rules")
         case .actions: return tr("操作与设备", "Controls")
+        case .access: return tr("权限与检查", "Access & keys")
         }
     }
     var detail: String {
         switch self {
         case .general: return tr("选择触发方式，调整悬浮窗的外观。", "Choose a trigger and adjust the floating control.")
         case .apps: return tr("按应用设置听写方式和快捷键。", "Choose how each app starts and finishes dictation.")
-        case .actions: return tr("指定控制目标，检查接收器和系统权限。", "Set a target and check your receiver and permissions.")
+        case .actions: return tr("选择控制目标，测试麦克风按键。", "Choose a target and test the microphone button.")
+        case .access: return tr("授权后返回这里检查，若未生效请重新打开应用。", "Return here after granting access. Relaunch if needed.")
         }
     }
     var symbol: String {
@@ -23,11 +25,12 @@ enum SettingsPage: Int, CaseIterable {
         case .general: return "slider.horizontal.3"
         case .apps: return "square.grid.2x2"
         case .actions: return "dot.radiowaves.left.and.right"
+        case .access: return "checkmark.shield"
         }
     }
 }
 
-/// All three pages use the same two card edges, text inset and control column.
+/// All pages use the same two card edges, text inset and control column.
 /// Geometry is in AppKit points, measured from the bottom left of the page.
 enum SettingsGrid {
     static let page = NSRect(x: 200, y: 56, width: 440, height: 424)
@@ -108,6 +111,7 @@ final class GlassCard: NSBox {
 
 final class SettingsSidebar: NSView {
     let icon = NSImageView()
+    let updates = NSButton()
     let help = NSButton()
     private let brand = NSTextField(labelWithString: "MicRelay")
     private let subtitle: NSTextField
@@ -150,7 +154,8 @@ final class SettingsSidebar: NSView {
             addSubview(button)
         }
         for (button, title, symbol, action) in [
-            (help, tr("帮助与更新", "Help & updates"), "questionmark.circle", #selector(Controller.help)),
+            (updates, tr("检查更新…", "Check for updates…"), "arrow.down.circle", #selector(Preferences.checkUpdates)),
+            (help, tr("使用帮助", "Help"), "questionmark.circle", #selector(Controller.help)),
             (quit, tr("退出 MicRelay", "Quit MicRelay"), "power", #selector(Controller.quit))
         ] {
             button.title = "  " + title
@@ -179,18 +184,14 @@ final class SettingsSidebar: NSView {
         for button in buttons {
             button.frame = NSRect(x: 12, y: h - 145 - CGFloat(button.tag) * 42, width: 146, height: 36)
         }
+        updates.frame = NSRect(x: 20, y: 84, width: 142, height: 28)
         help.frame = NSRect(x: 20, y: 50, width: 142, height: 28)
         quit.frame = NSRect(x: 20, y: 16, width: 142, height: 28)
     }
 
     private func refreshIcon() {
-        let appearance = effectiveAppearance
-        icon.image = NSImage(size: NSSize(width: 44, height: 44), flipped: false) { _ in
-            appearance.performAsCurrentDrawingAppearance {
-                MicMark.drawControl(ready: true)
-            }
-            return true
-        }
+        icon.image = MicMark.appIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -249,7 +250,7 @@ final class SettingsSidebar: NSView {
         }
         NSColor.separatorColor.setFill()
         if !native { NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill() }
-        NSRect(x: 20, y: 90, width: 130, height: 0.5).fill()
+        NSRect(x: 20, y: 124, width: 130, height: 0.5).fill()
     }
 }
 
@@ -292,6 +293,20 @@ final class RuleOverview: NSStackView {
     let trigger = NSTextField(labelWithString: "")
     let targetButton = NSButton()
     let finishButton = NSButton()
+    private var testing = false
+
+    func indicateTest(_ value: Bool) {
+        guard testing != value else { return }
+        testing = value
+        finishButton.imagePosition = value ? .imageLeading : .noImage
+        finishButton.image = value ? NSImage(systemSymbolName: "pause.circle", accessibilityDescription: nil) : nil
+        finishButton.contentTintColor = value ? Self.testAccent : nil
+        needsDisplay = true
+    }
+
+    private static let testAccent = NSColor(name: nil) { appearance in
+        MicMark.rgb(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0xffda87 : 0x744300)
+    }
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .horizontal
@@ -332,9 +347,13 @@ final class RuleOverview: NSStackView {
         let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
-        let fill: NSColor = solid
-            ? MicMark.rgb(dark ? 0x20272a : 0xedf2f4)
-            : (dark ? SettingsGrid.accent.withAlphaComponent(0.075) : MicMark.rgb(0xe0f3ef).withAlphaComponent(0.72))
+        let fill: NSColor
+        if testing {
+            fill = MicMark.rgb(dark ? 0x393126 : 0xfff4dc)
+        } else {
+            fill = solid ? MicMark.rgb(dark ? 0x20272a : 0xedf2f4)
+                : (dark ? SettingsGrid.accent.withAlphaComponent(0.075) : MicMark.rgb(0xe0f3ef).withAlphaComponent(0.72))
+        }
         fill.setFill()
         pill.fill()
         let strokeColor = dark ? NSColor.white.withAlphaComponent(highContrast ? 0.34 : 0.11)

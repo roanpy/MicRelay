@@ -1,3 +1,4 @@
+import Carbon
 import Cocoa
 
 // Isolated defaults, native controls, no app navigation or event injection.
@@ -12,12 +13,61 @@ func testQuickActions() {
         NSStatusBar.system.removeStatusItem(client.item)
     }
     let ui = Preferences(owner: client, app: nil)
+    let fnUsed = FnShortcut.Configuration(usage: 0, entry: ["enabled": true,
+        "value": ["type":"modifier", "parameters":[0x800000]]])
+    precondition(fnUsed.nativeDoubleFn && fnUsed.binding == .occupied)
+    let free = FnShortcut.Configuration(usage: 0, entry: ["enabled":false])
+    precondition(!free.nativeDoubleFn && free.binding == .free)
+    let missing = FnShortcut.Configuration(usage: nil, entry: nil)
+    precondition(!missing.nativeDoubleFn && missing.binding == .unknown)
     testStartupFocus()
     testRunner(client)
     let check = testSetupCheck(client)
-    precondition(ui.checkButton.isHidden)
+    precondition(ui.checkButton.isHidden && !ui.nextStep.isHidden)
+    precondition(ui.nextStep.frame.maxX == SettingsGrid.page.maxX && ui.nextStep.frame.minY > ui.overview.frame.maxY)
+    for step in SetupStep.allCases {
+        ui.nextStep.title = step.title
+        precondition(ui.nextStep.intrinsicContentSize.width <= ui.nextStep.frame.width, step.title)
+        precondition(!step.hint.isEmpty)
+    }
+    ui.refresh()
+    ui.beginRecording()
+    precondition(!ui.nextStep.isEnabled)
+    ui.advanceSetup()
+    precondition(ui.capturingShortcut && !client.trial)
+    ui.capture(53, flags: [])
+    precondition(ui.nextStep.isEnabled)
+    var setup = SetupStep.State()
+    precondition(setup.next == .tryDictation)
+    setup.usesDJI = true
+    precondition(setup.next == .input)
+    setup.knownReceiver = false
+    precondition(setup.next == .receiver)
+    setup.hasTrigger = false
+    precondition(setup.next == .trigger)
+    setup.appEnabled = false
+    precondition(setup.next == .app)
+    setup.lockExpired = true
+    precondition(setup.next == .target)
+    setup.accessible = false
+    precondition(setup.next == .accessibility)
+    setup.counting = true
+    precondition(setup.next == .counter)
+    setup.trial = true
+    precondition(setup.next == .counter)
+    setup.trial = false
+    setup.active = false
+    precondition(setup.next == .paused)
+    setup.trial = true
+    precondition(setup.next == .endTrial)
+    client.trial = true
+    ui.refresh()
+    precondition(ui.overview.finishButton.image != nil)
+    ui.advanceSetup()
+    precondition(ui.overview.finishButton.image == nil)
+    precondition(!client.trial && !client.auto && data.object(forKey: "submit") == nil)
     ui.show(.apps)
-    precondition(!ui.checkButton.isHidden && ui.checkButton.isEnabled)
+    precondition(ui.nextStep.isHidden && !ui.checkButton.isHidden && ui.checkButton.isEnabled)
     precondition(ui.checkButton.frame.maxX == SettingsGrid.page.maxX)
     precondition(ui.checkButton.frame.minY > SettingsGrid.page.maxY)
     ui.beginRecording()
@@ -42,7 +92,7 @@ func testQuickActions() {
         let rect = close.convert(close.bounds, to: root)
         precondition(root.bounds.contains(rect) && rect.minX > 6 && root.bounds.maxY - rect.maxY > 6)
     }
-    // Shared rails across all three pages, independent of host appearance.
+    // Shared rails across all pages, independent of host appearance.
     let switches = [ui.fn, ui.dji, ui.floating, ui.automatic, ui.login, ui.trial, ui.cues, ui.submit]
     let fields: [NSControl] = [ui.record, ui.appRecord, ui.route, ui.rule, ui.targetPicker,
                                ui.pin, ui.receiver, ui.busy, ui.timing, ui.bookmarkButton]
@@ -52,12 +102,41 @@ func testQuickActions() {
     for field in fields {
         precondition(field.frame.minX == SettingsGrid.column && field.frame.maxX == SettingsGrid.trailing)
     }
-    let deviceActions = [ui.test, ui.diagnose, ui.inputAccess]
-    precondition(ui.test.frame.minX == SettingsGrid.inset && ui.inputAccess.frame.maxX == SettingsGrid.trailing)
-    for button in deviceActions {
-        precondition(button.frame.size == ui.test.frame.size && button.frame.midY == ui.test.frame.midY)
+    precondition(ui.test.frame.minX == SettingsGrid.column && ui.test.frame.maxX == SettingsGrid.trailing)
+    let previousPage = ui.sidebar.selection
+    ui.show(.access)
+    let dashboard = ui.dashboard
+    precondition(!dashboard.isHidden && !dashboard.restart.isHidden && !dashboard.refreshButton.isHidden)
+    precondition(dashboard.buttons.count == 5 && dashboard.bounds.contains(dashboard.drag.frame))
+    var occupied = [dashboard.drag.frame]
+    for button in dashboard.buttons {
+        let rect = button.convert(button.bounds, to: dashboard)
+        precondition(rect.maxX == SettingsGrid.trailing && rect.width == ui.diagnose.frame.width)
+        precondition(dashboard.bounds.contains(rect) && !occupied.contains(where: { $0.intersects(rect) }))
+        precondition(button.action != nil && button.target != nil)
+        occupied.append(rect)
     }
-    precondition(ui.diagnose.frame.minX - ui.test.frame.maxX == ui.inputAccess.frame.minX - ui.diagnose.frame.maxX)
+    precondition(dashboard.restart.action == #selector(Controller.relaunch))
+    let helper = GrantHelper(input: true, screen: nil)
+    precondition(!helper.isVisible && helper.contentView?.subviews.first is AppDragTile)
+    // Passive redraws must never substitute for an explicit recheck.
+    let globalLine = dashboard.buttons[2]
+    let priorHelp = globalLine.accessibilityHelp()
+    let oldValue = data.object(forKey: "shortcut")
+    data.set([12], forKey: "shortcut")
+    ui.refreshChecks()
+    precondition(globalLine.accessibilityHelp() != priorHelp)
+    data.set(oldValue, forKey: "shortcut")
+    ui.refreshChecks()
+    precondition(globalLine.accessibilityHelp() == priorHelp)
+    let previousTrial = client.trial
+    client.trial = true
+    ui.refreshChecks()
+    precondition(!dashboard.restart.isEnabled && !client.canRelaunch)
+    client.trial = previousTrial
+    ui.show(previousPage)
+    precondition(dashboard.isHidden && dashboard.restart.isHidden && dashboard.refreshButton.isHidden)
+    testShortcutChecks()
     precondition(ui.recent.frame.minY > SettingsGrid.second.maxY && ui.recent.frame.maxY < SettingsGrid.first.minY)
     precondition(ui.lensPreview.frame.maxX < ui.opacity.frame.minX)
     precondition(ui.application.frame.maxX < ui.rule.frame.minX)
@@ -119,7 +198,7 @@ func testQuickActions() {
     precondition(ui.appRecord.isEnabled && ui.appRecord.title == custom.title)
     ui.beginAppRecording()
     ui.capture(2, flags: [.command,.shift])
-    precondition(client.appShortcut(codex) == custom)
+    precondition(client.appShortcut(codex) == custom && ui.appRecord.title == Shortcut.Conflict.codexVoice.message)
     ui.capture(53, flags: [])
     ui.beginAppRecording()
     ui.capture(51, flags: [])
@@ -202,6 +281,21 @@ func testQuickActions() {
         ui.show(.general)
         ui.login.state = .off
         try! renderThemes("settings", folder: folder)
+        client.trial = true
+        ui.refresh()
+        ui.login.state = .off
+        try! renderThemes("testing", folder: folder)
+        client.trial = false
+        ui.show(.access)
+        dashboard.updatePermissions(DisplayAccess(ax: { true }, hid: { false }), required: true)
+        try! renderThemes("access", folder: folder)
+        let report = SetupSheet.content(ShortcutReport(owner: client).details, id: codex)
+        for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
+            report.appearance = NSAppearance(named: theme)
+            try! renderPreview(report, name: "keys" + suffix, folder: folder)
+        }
+        ui.show(.general)
+        ui.refresh()
         data.removeObject(forKey: "enabled")
         data.removeObject(forKey: "fnPair")
         data.removeObject(forKey: "fixedApp")
@@ -418,9 +512,9 @@ private func testSetupCheck(_ client: Controller) -> SetupCheck {
         let rows = fixture(result).rows
         precondition(rows.count == 6 && rows.last?.level == (result == .verified ? .info : .review))
     }
-    for device in [SetupCheck.Receiver.model, .permission, .pending, .connected, .off] {
+    for device in [SetupCheck.Receiver.model, .permission, .pending, .ambiguous, .connected, .off] {
         let rows = fixture(.verified, device).rows
-        precondition(rows.contains { $0.level == .review } == (device == .model || device == .permission))
+        precondition(rows.contains { $0.level == .review } == (device == .model || device == .permission || device == .ambiguous))
     }
     for reason in [CodexBinding.ReturnCheck.binding, .settings] {
         let warning = fixture(.verified, plain: reason)
@@ -486,4 +580,30 @@ private func testStartupFocus() {
     }
     precondition(cancelled)
     print("Startup focus stability, replacement, timeout and cancellation passed")
+}
+
+private func testShortcutChecks() {
+    let key = Shortcut(code: 46, flags: [.control, .command])!
+    func entry(_ code: Int, _ bits: Int, _ enabled: Bool) -> [String: Any] {
+        [kHISymbolicHotKeyEnabled as String: enabled, kHISymbolicHotKeyCode as String: code,
+         kHISymbolicHotKeyModifiers as String: bits]
+    }
+    let mods = cmdKey | controlKey
+    let free = SystemShortcuts(entries: [entry(46, mods, false), entry(46, shiftKey, true),
+                                          entry(46, mods | kEventKeyModifierFnMask, true)])
+    let busy = SystemShortcuts(entries: [entry(46, mods, true), entry(36, cmdKey, true)])
+    precondition(key.conflict(in: free) == nil && key.conflict(in: busy) == .system)
+    precondition(!SystemShortcuts(entries: nil).readable)
+    precondition(key.matchesCodexKey("⌘⌃M") && key.matchesCodexKey("ctrl + cmd + m"))
+    precondition(!key.matchesCodexKey("cmd+m") && !key.matchesCodexKey("cmd+ctrl+m f"))
+    precondition(key.codexMatch { $0(Data(#"[{"key":"ctrl+cmd+m","command":"test"}]"#.utf8)) } == .conflict)
+    precondition(key.codexMatch { $0(Data("[".utf8)) } == .unknown)
+    precondition(key.codexMatch { $0(Data("[]".utf8)) } == .clear)
+    precondition(ShortcutReport.keyRow(key, saved: true, system: free, codex: .conflict, title: "").level == .review)
+    precondition(ShortcutReport.keyRow(nil, saved: true, system: free, codex: nil, title: "").level == .review)
+    precondition(ShortcutReport.returnRow(steer: true, result: .verified, system: busy).level == .review)
+    precondition(ShortcutReport.returnRow(steer: false, result: .verified, system: busy).level == .matched)
+    for failure in [CodexBinding.ReturnCheck.binding, .identity, .version, .settings] {
+        precondition(ShortcutReport.returnRow(steer: true, result: failure, system: free).level == .review)
+    }
 }

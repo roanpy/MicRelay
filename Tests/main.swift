@@ -396,6 +396,29 @@ check(FnBinding.check(usage: 0, enabled: true, type: "standard", params: [0,42,0
 check(FnBinding.check(usage: nil, enabled: false, type: nil, params: nil) == .unknown)
 check(FnBinding.check(usage: 0, enabled: nil, type: nil, params: nil) == .unknown)
 check(FnBinding.check(usage: 0, enabled: true, type: "standard", params: [0,63,0]) == .occupied)
+// Exercise both key paths and both button paths without a window server.
+func checkLastSubmissionBoundary() {
+    let initial = InputCounts(keys: 4, clicks: 2)
+    for (action, intent, mode) in [(ComposerAction.send, ComposerAction.send, BusyMode.manual),
+                                   (.queue, .queue, .queue), (.queue, .steer, .steer), (.steer, .steer, .steer)] {
+        let proof = SubmissionCheck(visible: action, intent: intent, count: 4, input: initial)
+        func allows(_ change: String) -> Bool {
+            proof.permits(action: change == "action" ? (action == .queue ? .steer : .queue) : action,
+                          mode: change == "mode" ? .manual : mode, sameControl: change != "button",
+                          characters: change == "missing" ? nil : change == "edited" ? 3 : 4,
+                          sameEditor: change != "editor", permitted: change != "revoked",
+                          modifiersClear: change != "modifier",
+                          current: InputCounts(keys: change == "key" ? 5 : 4, clicks: change == "click" ? 3 : 2),
+                          timely: change != "expired")
+        }
+        check(allows("unchanged"))
+        for change in ["action", "button", "missing", "edited", "editor", "revoked", "modifier", "key", "click", "expired"] {
+            check(!allows(change))
+        }
+        if action != .send { check(!allows("mode")) }
+    }
+}
+checkLastSubmissionBoundary()
 var pair = FnPair()
 func tap(_ t: Double, _ duration: Double = 0.08, _ keys: UInt32 = 0, _ modified: Bool = false) -> Bool {
     _ = pair.observe(fn: true, pressed: true, modified: modified, time: t, keys: keys)
@@ -414,6 +437,13 @@ check(!tap(5.8))
 check(!pair.observe(fn:false, pressed:true, modified:false, time:5.9, keys:0))
 check(!tap(6))
 check(tap(6.25))
+check(!tap(7))
+check(!pair.observe(fn: true, pressed: true, modified: false, time: 7.2, keys: 0, receivedAt: 8.4))
+check(!pair.observe(fn: true, pressed: false, modified: false, time: 7.3, keys: 0, receivedAt: 8.4))
+check(!pair.observe(fn: true, pressed: true, modified: false, time: 8.5, keys: 0, receivedAt: 8.51))
+check(!pair.observe(fn: true, pressed: false, modified: false, time: 8.6, keys: 0, receivedAt: 8.62))
+check(!pair.observe(fn: true, pressed: true, modified: false, time: 8.7, keys: 0, receivedAt: 8.75))
+check(pair.observe(fn: true, pressed: false, modified: false, time: 8.8, keys: 0, receivedAt: 8.82))
 for id in ["com.openai.codex", "com.google.antigravity", "com.apple.TextEdit", "com.anthropic.claudefordesktop"] {
     for system in [true,false] {
         check(Route.select(id, systemOnly: system, rule: .disabled) == .disabled)
@@ -543,6 +573,32 @@ for late in [3.0,4.2,299] {
     check(c.sample(age:late,toolbar:true) == .unavailable)
     check(c.confirmedAt == nil)
 }
+func checkReceiverEvents(_ profile: ReceiverProfile) {
+    var buttons = ReceiverButtons<Int>(profile: profile)
+    func event(_ value: Int, _ time: Double, device: Int = 1, page: Int? = nil, usage: Int? = nil,
+               now: Double? = nil, link: ReceiverLink = .ready) -> Bool {
+        buttons.accept(device, page: page ?? profile.page, usage: usage ?? profile.usage,
+                       value: value, event: time, now: now ?? time, link: link)
+    }
+    check(!event(1, 1, page: 7) && !event(0, 1.2))
+    check(!event(1, 2, usage: 0xea) && !event(0, 2.2))
+    check(!event(1, 3) && !event(0, 3.1, device: 2) && event(0, 3.2))
+    check(!event(1, 3.25) && !event(0, 3.3))
+    check(!event(1, 4, now: 4.92) && !event(0, 4.9, now: 4.93))
+    check(!event(1, 5) && !event(0, 5.1, now: 6.4))
+    check(!event(1, 7) && !event(0, 7.2, link: .ambiguous) && !event(0, 7.3))
+    check(!event(1, 8) && !event(0, 8.1, link: .waiting) && !event(0, 8.2))
+    check(!event(1, 9))
+    buttons.reset()
+    check(!event(0, 9.1))
+    check(!event(1, 10) && !event(2, 10.1) && !event(0, 10.2))
+    check(!event(1, 11) && !event(0, 10.9) && !event(0, 11.1))
+    check(!event(1, .nan) && !event(1, .infinity) && !event(1, 12, now: 11.8))
+    check(!event(1, 13) && event(0, 13.15))
+}
+check(ReceiverLink(count: 0) == .waiting && ReceiverLink(count: 1) == .ready && ReceiverLink(count: 2) == .ambiguous)
+check(Set(ReceiverProfile.supported.map(\.id)).count == ReceiverProfile.supported.count)
+for preset in ReceiverProfile.supported { checkReceiverEvents(preset) }
 var inverted = PressFilter()
 check(!inverted.accept(pressed:true,at:3))
 check(!inverted.accept(pressed:false,at:2))
@@ -640,6 +696,31 @@ for raw in [#"{"format":"MicRelay/1","rules":{"com.app":"system"},"submit":true}
             "[]", String(repeating: " ", count: RuleFile.limit) + String(decoding: exported, as: UTF8.self)] {
     check((try? RuleFile(data: Data(raw.utf8))) == nil)
 }
+let groupedExample = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/groups.json")))
+check(groupedExample.requiresGroups && groupedExample.rules.count == 3)
+check(groupedExample.rules["com.apple.Notes"] == "menuOnly")
+let v2 = try groupedExample.data()
+let v2Again = try RuleFile(data: v2).data()
+check(v2Again == v2)
+let manualGroups = try manualExample.data(grouped: true)
+let regrouped = try RuleFile(data: manualGroups)
+check(!regrouped.requiresGroups && regrouped.rules == manualExample.rules)
+for bad in [#"{"format":"MicRelay/2","groups":[]}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"system","apps":[]}]}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"system","apps":["org.a","org.a"]}]}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"system","apps":["org.a"]},{"mode":"disabled","apps":["org.a"]}]}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"menuOnly","apps":["com.apple.Terminal"]}]}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"system","apps":["org.a"],"key":"Return"}]}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"menuOnly","apps":["org.a"]}],"submit":true}"#,
+            #"{"format":"MicRelay/2","groups":[{"mode":"inherit","apps":["org.a"]}]}"#,
+            #"{"format":"MicRelay/1","rules":{"org.a":"menuOnly"}}"#] {
+    check((try? RuleFile(data: Data(bad.utf8))) == nil)
+}
+for count in [100, 101] {
+    let ids = (0..<count).map { "org.app-\($0)" }
+    let file = try JSONSerialization.data(withJSONObject: ["format":"MicRelay/2","groups":[["apps":ids,"mode":"system"]]])
+    check(((try? RuleFile(data: file)) != nil) == (count == 100))
+}
 func checkRuleMerge() throws {
     let id = "io.github.roanpy.MicRelay.test." + UUID().uuidString
     let suite = UserDefaults(suiteName: id)!
@@ -651,6 +732,12 @@ func checkRuleMerge() throws {
     let bookmark = UUID().uuidString
     suite.set(bookmark, forKey: "codexBookmark")
     suite.set(BusyMode.steer.rawValue, forKey: "busyMode")
+    for id in [codexID, NativeApp.antigravity.rawValue, "org.example.Other"] {
+        let profile = AppProfile(id: id, rule: .menuOnly, systemOnly: false, scoped: true, defaults: suite)
+        check(profile.route == .system && profile.submission == nil && !profile.supportsBookmark)
+    }
+    try groupedExample.plan(in: suite).apply(to: suite)
+    check(suite.dictionary(forKey: "appRules")?["com.apple.Notes"] as? String == "menuOnly")
     try systemExample.plan(in: suite).apply(to: suite)
     check(suite.dictionary(forKey: "appRules")?[codexID] == nil)
     check(suite.dictionary(forKey: "appRules")?["com.apple.Notes"] as? String == "system")

@@ -1,5 +1,66 @@
 # MicRelay 跨应用操作与验收计划
 
+## Build 45
+
+图标母版位于 `Resources/MintMic.png`。`./build.sh` 和测试均从同一文件生成 Finder、Dock 和应用内部的小图。状态栏模板由 `MicMark.drawMenuMic` 绘制，动态帧共用 `MenuPulse.frames`。设置与浮窗截图来自隔离的 AppKit 控件。执行 `./Tools/preview.sh`，核对 `.build/previews` 和 `.build/brand` 的语言、示例状态、隐私和小尺寸辨识度后，选择需要的图加入 `docs/previews`。
+
+The build and tests share a single master image. The menu animation uses the same frames as the app. Run `./Tools/preview.sh` to stage both languages locally. Review example data and labels before copying selected previews to the public documentation.
+
+## Build 44
+
+1. 在「权限与检查」查看授权。辅助功能用于操作原输入框，输入监控只用于 DJI 按键。点对应的「打开设置」，在 macOS 中允许 MicRelay。找不到应用时，可把小卡片上的图标拖到授权列表。系统拒绝拖放时，点卡片在访达显示当前副本，再用系统的「＋」选择它。若开关已开却无效，先确认是否旧副本。重新添加后回到应用检查，必要时重新打开。测试中需先结束测试。
+2. 快捷键检查会比对 macOS 已启用的系统快捷键、双击 Fn 的键盘设置及 Codex 自定义组合键。选「Codex → 查看详情」核对听写、回车和组合键插队，再到「应用规则」查看实际行为。其他应用可用「兼容性自检」。某些全局监听器和应用内部快捷键不在系统列表，注册成功也需通过空输入框验证。录入冲突会保留旧值。检查不触发快捷键或发送。
+3. 菜单栏中的单色开关独立保存。识别到录音状态后显示三条声波，停录、失焦或测试结束后恢复待机。声波仅表示状态，不采集音量。只收到启动请求时不显示录音动画。
+4. 「检查更新」读取 [GitHub Releases](https://github.com/roanpy/MicRelay/releases) 最近 30 条公开记录。仅接受本仓库符合 `v0.x.y-beta.N` 格式、构建号较高且版本不降低的 Beta。安装包需有对应的 SHA-256 文件和摘要。应用不验证下载到本机的文件内容，请自行比对。退出旧版，保留一份可恢复副本，再将校验过的应用拖入应用程序文件夹。若需回退，先退出新版，再放回旧版。两版共用偏好设置，切勿同时启动。
+
+**Access & keys** shows permissions, shortcut conflicts and the Codex setup. Use **Open settings**, add the running copy by dragging it or using the system + button, then enable it yourself. Return to recheck. Some app-specific shortcuts and third-party monitors cannot be detected. Verify start and stop in an empty editor before enabling submission. Menu bar waves show confirmed dictation state without sampling audio.
+
+**Check for updates** queries the 30 most recent public GitHub releases on demand. Only newer 0.x beta builds qualify. The browser downloads the DMG. Compare its SHA-256 yourself before installing. Quit the old app and keep a backup. Restore that copy to roll back.
+
+## Build 43
+
+1. 在「常用」点「测试听写」。查看琥珀色状态条和暂停图标，回到目标窗口的空输入框。仅当目标应用正在听写时才说话。先用同一种触发方式停止，核对文字保留。
+2. 在听写结束后，右键悬浮窗或点菜单栏图标。若原来开启了自动发送，菜单明确提示即将恢复。结束测试只影响后续操作，不会提交当前草稿。DJI 按键计数仅用于诊断，计数结束后仍需单独结束听写测试。
+3. 自动提交仅限已验证的 Codex 默认原生方式。按键和按钮都要求在提交前再次确认同一可用操作、同一编辑器、未检测到新的键鼠输入且未超时。DJI 来源额外核对按键对应的接收器仍是唯一接入的匹配设备。单个应用无法对其他进程的焦点和提交做原子锁定，敏感内容建议手动发送。
+4. 维护时保持 `SubmissionCheck` 独立于 AppKit，新增触发源必须在 `canSubmitNow` 明确处理。验证时同时检查用户偏好未变化、提交次数和原输入框状态。不要只依据浮窗提示判断送达。
+
+Start in General → Test dictation. The pause icon and amber summary identify the test. Finish dictation first, then right-click the floating control or use the menu bar to restore your saved send settings. Ending the test does not submit an existing draft. When testing DJI tap counts, exit counting before ending the dictation test. Use manual sending for sensitive material.
+
+## Build 42
+
+### 首次使用
+
+1. 打开目标应用和空白输入框，再打开 MicRelay 设置。「常用」右上角只显示当前最需要的一步。系统权限仍需本人开启。应用选择仅用于设置，不会启动听写或打开新对话。
+2. 点「测试听写」后回到空白输入框。用同一触发方式开始和停止。支持系统听写的应用可能需要在系统控件里停止。测试期间不自动发送。选择「结束测试」或退出后恢复原发送设置。
+3. 只测 DJI 短按次数时，在「操作与设备」点「测试 DJI 按键」。这项测试不会听写。若同时接入多个同型号接收器，请只保留一个，避免混淆操作来源。
+
+### 应用规则与回退
+
+在「应用规则」底部导入 [groups.json](../Examples/groups.json)。预览新增和替换的应用，取消不保存。每个应用标识只写一次。导入将分组展开为每个应用的独立规则，之后修改一项不影响其他应用。分组不保存名称、继承关系或优先级。
+
+| 方式 | 适用情形 | 执行边界 |
+| --- | --- | --- |
+| `system` | 普通输入框 | 优先编辑菜单，在系统快捷键明确可用且允许切换时可回退到系统双击 Fn |
+| `menuOnly` | 希望完全避免模拟 Fn 的应用 | 只调用唯一、可用的编辑菜单听写命令。没有命令就提示，手动发送 |
+| `disabled` | 不希望被控制的应用 | 禁用该应用的听写 |
+| `buttons` | 有独立听写按钮的普通应用 | 实验性控件匹配，手动发送 |
+| `nativeButton`、`antigravity` | 限定内置应用 | 沿用应用专属校验，手动发送 |
+
+默认导出兼容的 `MicRelay/1`。勾选「按听写方式分组」导出 `MicRelay/2`。存在 `menuOnly` 时强制新版格式，避免静默放宽为普通听写。两种格式均限制 64 KB、100 个应用，只有显式规则参与导出。导入不会覆盖触发键、设备、窗口、常用对话或发送偏好。回退到 Build 38 前，先将仅菜单规则改为停用或普通系统听写，取消分组再导出。旧版将无法识别的本地规则视为停用。
+
+### Setup and migration
+
+Open General from the target app. Follow the suggested action and grant only the permissions you need. Test dictation pauses automatic sending until End test or quit. Test DJI button in Controls only counts taps. Connect one matching receiver at a time.
+
+Import [groups.json](../Examples/groups.json) from App rules. Preview changes before merging. List each bundle ID once. Groups expand into independent rules. Use `menuOnly` to require an explicit Edit menu command, without simulated Fn. Use `system` for regular macOS Dictation. Both require manual sending. Grouped export uses `MicRelay/2` and is required for menu-only rules. Files are limited to 64 KB and 100 apps. Shortcuts, hardware, targets and send permissions stay local. For Build 38, switch menu-only apps to disabled or system, then export with grouping off.
+
+### 维护与验证
+
+- 新应用先复用已有方式与精确标识。只有新行为才扩展 `AppRules.swift` 和 `Profiles.swift`，用同一套选择项校验导入、设置和运行。文件读写界面在 `RuleTransfer.swift`。新增模式需同时测试旧格式导入、往返、拒绝越权、合并冲突和手动发送。
+- `EditorFocus.swift` 负责窗口、控件和焦点证据。`Dictation.swift` 管理听写会话和发送保护。`SystemDictation.swift` 处理受限菜单操作。发送仍限默认原生 Codex。普通规则无法提升权限。
+- `ReceiverProfile.swift` 管理内置接口、时序和纯报告解析，`USBReceiver.swift` 负责 IOKit。核对厂商、产品、消费控制接口和真实报告后才能增加型号。先测错页、长按、重复、延迟、乱序、断连和多接收器，再测实机退出和恢复。暂不支持外部文件声明 HID 接口。
+- `SetupStep.swift` 根据当前状态提供下一步，点击时重查。新增步骤需覆盖中英文按钮宽度、快捷键录入互斥和偏好保护。菜单渲染归 `StatusMenu.swift`。
+
 ## Build 38
 
 1. 在空白测试对话中只测启停，分别使用 Fn 和 DJI。首次焦点暂缺时只能恢复同一普通窗口中的稳定输入框。若已恢复，确认这轮无法自动提交。切换应用、输入或取消不得触发延迟动作。

@@ -24,7 +24,7 @@
 
 ## 复现与对比
 
-使用 `MICRELAY_PREVIEW="$PWD/docs/previews" ./build.sh test` 从本地 AppKit 控件生成[中文](previews/comparison-zh.png)和[英文](previews/comparison-en.png)合成状态图。A、B 由已有的“Codex 停止后自动发送”开关选择，背景跟随系统主题，遇到草稿保护时以具体提示优先。两种模式都可使用普通键盘，不要求外接音源。
+使用 `./Tools/preview.sh` 从本地 AppKit 控件生成[中文](previews/comparison-zh.png)和[英文](previews/comparison-en.png)合成状态图。A、B 由已有的“Codex 停止后自动发送”开关选择，背景跟随系统主题，遇到草稿保护时以具体提示优先。两种模式都可使用普通键盘，不要求外接音源。
 
 | 场景 | 通过标志 | 真人结果 |
 | --- | --- | --- |

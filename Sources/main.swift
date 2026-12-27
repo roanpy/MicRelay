@@ -9,6 +9,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         super.init()
     }
     var permissionWatch: Timer?
+    private var grantHelper: GrantHelper?
+    var relaunching = false
     var feedback: Timer?
     var sessionWatch: Timer?
     private var floating: FloatingPanel?
@@ -20,7 +22,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var panelShown: Bool { !defaults.bool(forKey: "panelHidden") }
     private(set) var suspended = false
     private var wakeTask: DispatchWorkItem?
-    private var menuApp: NSRunningApplication?
+    var menuApp: NSRunningApplication?
     private let router = TargetRouter()
     private var launching: (id: String, time: Double)?
     private(set) var windowLock: WindowLock?
@@ -76,7 +78,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if suspended { return .off }
         if testing {
             guard listening && access.input else { return .blocked }
-            return receiver.connected ? .testing(taps) : .waiting
+            switch receiver.link {
+            case .ready: return .testing(taps)
+            case .waiting: return .waiting
+            case .ambiguous: return .multiple
+            }
         }
         if let transient { return transient }
         if !inScope { return .excluded }
@@ -95,8 +101,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var announcedStart = false
     private(set) var preferences: Preferences?
     private var settingsOrigin: NSRunningApplication?
+    var canRelaunch: Bool {
+        !relaunching && !testing && !trial && !voice.observing && !runner.busy && !router.recalling &&
+            preferences?.capturingShortcut != true && preferences?.attachedSheet == nil
+    }
+
     var settingsBusy: Bool {
-        preferences?.isKeyWindow == true || preferences?.capturingShortcut == true ||
+        relaunching || preferences?.isKeyWindow == true || preferences?.capturingShortcut == true ||
             preferences?.attachedSheet != nil || NSApp.modalWindow != nil
     }
 
@@ -108,7 +119,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard active && !suspended && !testing && !settingsBusy && inScope else { shortcut.stop(); return }
         shortcut.action = { [weak self] in self?.press(.shortcut) }
         if let key = effectiveShortcut {
-            if !shortcut.replace(key) { shortcut.stop() }
+            let target = fixedID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            if target == NativeApp.codex.rawValue && key.codexMatch() == .conflict {
+                shortcut.stop()
+            } else if !shortcut.replace(key) { shortcut.stop() }
         } else { shortcut.stop() }
         if fnEnabled && AXIsProcessTrusted() {
             fn.start { [weak self] in self?.press(.fn) }
@@ -121,6 +135,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let runner = TriggerRunner()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let statusDot = StatusDot()
+    let menuPulse = MenuPulse()
+    var idleIcon: NSImage { monoMenu ? MicMark.centeredMenuIcon : MicMark.menuIcon }
+    var monoMenu: Bool { defaults.bool(forKey: "monoMenu") }
+
+    @objc func toggleMenuStyle() {
+        defaults.set(!monoMenu, forKey: "monoMenu")
+        refreshPanel()
+    }
     let menu = NSMenu()
     var status = tr("就绪", "Ready")
     var testing = false
@@ -131,6 +153,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var busyMode: BusyMode { codexPolicy.mode }
     var codexCanSubmit: Bool { profile(for: NativeApp.codex.rawValue).submission != nil }
     var trial = false
+    func setTrial(_ on: Bool) {
+        guard !testing, !runner.busy, !voice.observing, trial != on else { return }
+        trial = on
+        reset()
+        show(on ? tr("听写测试 · 不发送", "Testing · No sending")
+                : tr("已结束测试，恢复原设置", "Test ended · Settings restored"))
+        preferences?.refresh()
+    }
+
+    @objc func endTrial() { setTrial(false) }
     var auto: Bool { codexPolicy.enabled }
     lazy var receiver = USBReceiver(update: { [weak self] message in
         guard let self, !self.voice.observing || self.sessionTrigger == .receiver else { return }
@@ -139,8 +171,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }, press: { [weak self] in self?.press() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        receiver.connectionChanged = { [weak self] connected in
-            self?.record(connected ? .receiverReady : .disconnected, source: .receiver)
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--micrelay-reopen"), args.indices.contains(index + 1),
+           let pid = pid_t(args[index + 1]), pid > 0, pid != getpid() {
+            // Launch Services can finish terminating the old process before
+            // this delegate is called. Reopen the settings page either way.
+            let old = NSRunningApplication(processIdentifier: pid)
+            awaitExit(old?.bundleURL == Bundle.main.bundleURL ? old : nil,
+                      until: ProcessInfo.processInfo.systemUptime + 10)
+            return
+        }
+        startRelay()
+    }
+
+    func startRelay() {
+        receiver.connectionChanged = { [weak self] link in
+            let event: RelayEvent = switch link {
+            case .ready: .receiverReady
+            case .waiting: .disconnected
+            case .ambiguous: .multipleReceivers
+            }
+            self?.record(event, source: .receiver)
         }
         inputChanges.start { [weak self] in
             self?.updateInputHint()
@@ -178,6 +229,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var waitingForAccess = false
 
     @objc func appChanged() {
+        if let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+           !["com.apple.systempreferences", "com.apple.SystemSettings"].contains(id) {
+            dismissGrantHelper()
+        }
         if router.expects(NSWorkspace.shared.frontmostApplication) { return }
         let opened = launching.map {
             $0.id == NSWorkspace.shared.frontmostApplication?.bundleIdentifier &&
@@ -211,6 +266,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func sleepNow() {
+        dismissGrantHelper()
         wakeTask?.cancel()
         suspended = true
         configure()
@@ -256,7 +312,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private weak var headerStatus: NSTextField?
+    weak var headerStatus: NSTextField?
     private(set) var menuOpen = false
     @objc func togglePanel() {
         defaults.set(panelShown, forKey: "panelHidden")
@@ -297,7 +353,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let inputNotice = ProcessInfo.processInfo.systemUptime < inputHintUntil ? currentInputHint?.label : nil
         floating?.render(state, status: detail, seconds: seconds, canSubmit: sessionTrigger == .panel && auto && !trial,
-                         manualReason: auto ? voice.manualReason : nil, source: sessionTrigger, phase: stopPhase, app: voice.sessionApp, countdown: voice.review, targetName: fixedName, delivery: delivery, inputNotice: inputNotice)
+                         manualReason: auto ? voice.manualReason : nil, source: sessionTrigger, phase: stopPhase, app: voice.sessionApp, countdown: voice.review, targetName: fixedName, delivery: delivery, inputNotice: inputNotice, trial: trial)
     }
 
     @objc func panelAction() {
@@ -312,8 +368,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .unconfirmed: reset(); show(tr("请检查原窗口", "Check original app"))
         case .off: press(.panel)
         case .blocked: checkAccess()
-        case .waiting: test()
-        case .testing: test()
+        case .waiting, .multiple, .testing: test()
         case .recording: finishPanel(submit: false)
         case .check: reset()
         case .requested where stopPhase != nil:
@@ -373,8 +428,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func needsAX(_ access: DisplayAccess) -> Bool { active && !testing && !suspended && !access.accessibility }
-    private func menuStatus(_ access: DisplayAccess) -> String {
-        needsAX(access) ? tr("需要辅助功能 · 点下方去授权", "Accessibility required · Allow below") : status
+    func menuStatus(_ access: DisplayAccess) -> String {
+        if needsAX(access) { return tr("需要辅助功能 · 点下方去授权", "Accessibility required · Allow below") }
+        if trial && active && !testing && !suspended && transient == nil && !voice.observing {
+            return tr("听写测试 · 不发送", "Testing · No sending")
+        }
+        return status
     }
 
     private func updateIcon(_ message: String, access: DisplayAccess) {
@@ -386,6 +445,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusDot.autoresizingMask = [.width, .height]
             button.addSubview(statusDot)
         }
+        let recording: Bool
+        if case .recording = transient { recording = !voice.stopping && stopPhase == nil }
+        else { recording = false }
+        if let button {
+            menuPulse.render(button, recording: recording)
+            if !recording && (button.image === MicMark.menuIcon || button.image === MicMark.centeredMenuIcon),
+               button.image !== idleIcon { button.image = idleIcon }
+        }
+        statusDot.isHidden = monoMenu || recording
         statusDot.color = statusColor(access)
         let summary = "MicRelay · " + message
         button?.toolTip = summary + tr("\n⌥ 点按启停  ·  ⇧ 点按测试", "\n⌥ Click to toggle  ·  ⇧ Click to test")
@@ -425,6 +493,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshPanel()
     }
 
+    /// Re-evaluate live authorization at dispatch, never from a cached UI label.
+    func canSubmitNow(mode: BusyMode, delivery timing: Delivery) -> Bool {
+        guard let source = sessionTrigger, active, !suspended, !testing, !trial,
+              !menuOpen, !settingsBusy, codexCanSubmit, auto, mode == busyMode, timing == delivery,
+              fixedID == nil || fixedID == NativeApp.codex.rawValue,
+              !needsLock || windowLock?.matches(Focus.current()) == true else { return false }
+        switch source {
+        case .receiver: return enabled && listening && USBReceiver.hasPermission && receiver.originalDeviceConnected
+        case .fn: return fnEnabled && FnShortcut.binding == .free
+        case .shortcut: return shortcut.current != nil && shortcut.current == triggerShortcut(front: NativeApp.codex.rawValue)
+        case .panel: return panelShown
+        }
+    }
+
     private func watchStop() {
         stopPhase = .stopping
         refreshPanel()
@@ -437,7 +519,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.reset()
                     return
                 }
-                guard let result = self.voice.checkStop(auto: self.codexCanSubmit && self.auto && !self.trial, mode: self.busyMode, delivery: self.delivery) else {
+                let mode = self.busyMode, delivery = self.delivery
+                guard let result = self.voice.checkStop(auto: self.codexCanSubmit && self.auto && !self.trial,
+                    mode: mode, delivery: delivery, canDispatch: {
+                        self.canSubmitNow(mode: mode, delivery: delivery)
+                    }) else {
                     if let review = self.voice.review {
                         let message = review.display(now: ProcessInfo.processInfo.systemUptime, source: self.sessionTrigger)
                         let next = message.title + " · " + message.hint
@@ -609,7 +695,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func rejectTarget(_ message: String) {
+    func rejectTarget(_ message: String) {
         reset()
         transient = .check
         show(message)
@@ -697,7 +783,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.image = NSImage(systemSymbolName: result.accepted ? "checkmark.circle" : "exclamationmark.circle", accessibilityDescription: result.message)
         feedback = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.item.button?.image = MicMark.menuIcon
+                if self?.menuPulse.recording != true { self?.item.button?.image = self?.idleIcon }
                 if self?.transient == .requested && self?.voice.observing == false {
                     self?.transient = nil
                     self?.refreshPanel()
@@ -776,7 +862,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if input ? USBReceiver.hasPermission : AXIsProcessTrusted() {
                     // Granting DJI access must not interrupt an active Fn session.
                     guard !self.voice.observing else { return }
-                    self.configure(request: input && self.enabled && !self.testing)
+                    self.preferences?.dashboard.updatePermissions(DisplayAccess(), required: self.enabled || self.testing)
+                    self.configure()
                 }
             }
         }
@@ -796,98 +883,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return testing ? .systemIndigo : .systemGreen
     }
 
-    private func header(model: String, message: String) -> NSMenuItem {
-        let row = NSMenuItem(title: message, action: nil, keyEquivalent: "")
-        row.tag = 101
-        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 274, height: 58))
-        let icon = NSImageView(frame: NSRect(x: 12, y: 12, width: 34, height: 34))
-        icon.symbolConfiguration = .init(pointSize: 21, weight: .medium)
-        icon.image = MicMark.appIcon
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        let title = NSTextField(labelWithString: "MicRelay")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.frame = NSRect(x: 54, y: 29, width: 89, height: 20)
-        let device = NSTextField(labelWithString: model)
-        device.font = .systemFont(ofSize: 11, weight: .medium)
-        device.textColor = .secondaryLabelColor
-        device.alignment = .right
-        device.frame = NSRect(x: 143, y: 31, width: 115, height: 16)
-        device.autoresizingMask = [.minXMargin]
-        let line = NSTextField(labelWithString: message)
-        line.font = .systemFont(ofSize: 12)
-        line.textColor = .secondaryLabelColor
-        line.lineBreakMode = .byTruncatingTail
-        line.frame = NSRect(x: 54, y: 9, width: 208, height: 18)
-        line.autoresizingMask = [.width]
-        for view in [icon, title, device, line] { panel.addSubview(view) }
-        headerStatus = line
-        row.view = panel
-        return row
-    }
-
-    private let quickActions = QuickActions()
-    private var allowNavigation = true
+    let quickActions = QuickActions()
+    var allowNavigation = true
     var allowsQuickActions: Bool {
         active && !suspended && !testing && !runner.busy && !voice.observing && !router.recalling && !settingsBusy
     }
 
-    private var menuWindow: WindowLock?
-    private var menuHost: NativeApp? {
-        guard allowsQuickActions, allowNavigation,
-              let app = menuApp, app.isActive, AXIsProcessTrusted(),
-              fixedID == nil || app.bundleIdentifier == fixedID,
-              let host = route(for: app.bundleIdentifier).native, NativeApp.presets.contains(host) else { return nil }
-        return host
-    }
-    @objc func newConversation() {
-        guard let host = menuHost, let focus = Focus.current(), menuWindow?.matches(focus) == true,
-              !needsLock || windowLock?.matches(focus) == true, focus.newConversation(in: host) else {
-            rejectTarget(tr("请在目标应用手动新建", "Create chat in app"))
-            return
-        }
-        reset()
-        show(tr("已请求新建，请选输入框", "New chat requested"))
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        func add(_ text: String, _ symbol: String, _ action: Selector, _ checked: Bool = false) {
-            let row = NSMenuItem(title: text, action: action, keyEquivalent: "")
-            row.target = self
-            if action == #selector(toggleMaster) { row.badge = NSMenuItemBadge(string: tr("⌥ 点按", "⌥ Click")) }
-            row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            row.state = checked ? .on : .off
-            menu.addItem(row)
-        }
-        let model = ReceiverProfile.configured(defaults)?.title ?? tr("选择接收器", "Select receiver")
-        let access = DisplayAccess()
-        let label = enabled || testing ? model : (shortcut.current?.title ?? "macOS")
-        menu.addItem(header(model: active ? label : "", message: menuStatus(access)))
-        menu.addItem(.separator())
-        add(tr("启用语音控制", "Enable voice control"), "power", #selector(toggleMaster), active)
-        add(tr("显示悬浮按钮", "Show floating button"), "rectangle.on.rectangle", #selector(togglePanel), panelShown)
-        menu.addItem(.separator())
-        if !access.accessibility && !testing {
-            add(tr("授权辅助功能…", "Allow Accessibility…"), "hand.raised", #selector(openAccessibility))
-        }
-        if (enabled || testing) && !access.input {
-            add(tr("授权输入监控…", "Allow Input Monitoring…"), "keyboard", #selector(openInput))
-        }
-        if (enabled || testing || fnEnabled) && (!access.accessibility || ((enabled || testing) && !access.input)) {
-            add(tr("在访达中定位本应用", "Reveal MicRelay in Finder"), "folder", #selector(revealApp))
-        }
-        quickActions.populate(menu, owner: self, allowNavigation: allowNavigation)
-        menuWindow = nil
-        if let host = menuHost, let snapshot = WindowLock.capture(menuApp),
-           !needsLock || windowLock?.matches(Focus.current()) == true {
-            menuWindow = snapshot
-            add(tr("在 ", "New chat in ") + host.name + tr(" 新建对话", ""), "square.and.pencil", #selector(newConversation))
-        }
-        add(tr("设置…", "Settings…"), "gearshape", #selector(settings))
-        menu.addItem(.separator())
-        add(tr("退出 MicRelay", "Quit MicRelay"), "rectangle.portrait.and.arrow.right", #selector(quit))
-    }
-
+    var menuWindow: WindowLock?
     @objc func checkAccess() {
         guard active else { return }
         let needsInput = (enabled || testing) && !USBReceiver.hasPermission
@@ -919,6 +921,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func settingsClosed(_ panel: Preferences) {
         guard preferences === panel else { return }
+        dismissGrantHelper()
         let origin = settingsOrigin
         preferences = nil
         settingsOrigin = nil
@@ -984,12 +987,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openAccessibility() { privacy(input: false) }
     @objc func openInput() { privacy(input: true) }
 
+    private func dismissGrantHelper() {
+        grantHelper?.orderOut(nil)
+        grantHelper = nil
+    }
+
     private func privacy(input: Bool) {
-        if let panel = preferences {
-            settingsOrigin = nil
-            menuApp = nil
-            panel.finish()
+        dismissGrantHelper()
+        if preferences == nil {
+            menuApp = NSWorkspace.shared.frontmostApplication
+            settings()
         }
+        preferences?.show(.access)
         let granted = input ? USBReceiver.hasPermission : AXIsProcessTrusted()
         if !granted {
             // Register the requesting app once per run. A denied prompt may never reappear.
@@ -1006,7 +1015,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async {
             for host in ["com.apple.preference.security", "com.apple.settings.PrivacySecurity.extension"] {
                 if let url = URL(string: "x-apple.systempreferences:" + host + "?" + pane),
-                   NSWorkspace.shared.open(url) { return }
+                   NSWorkspace.shared.open(url) {
+                    if !granted, let panel = self.preferences {
+                        let helper = GrantHelper(input: input, screen: panel.screen)
+                        self.grantHelper = helper
+                        helper.orderFrontRegardless()
+                    }
+                    return
+                }
             }
             let alert = NSAlert()
             alert.messageText = tr("请打开系统设置 → 隐私与安全", "Open System Settings → Privacy & Security")
@@ -1054,7 +1070,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configure(request: true)
     }
     func toggleSubmission(for id: String?) {
-        guard let policy = profile(for: id).submission else { return }
+        guard !trial, let policy = profile(for: id).submission else { return }
         let enable = !policy.enabled
         if enable {
             let alert = NSAlert()
@@ -1064,7 +1080,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.addButton(withTitle: tr("允许并记住", "Allow and remember"))
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }
-        guard let current = profile(for: id).submission, current.enabled != enable else { return }
+        guard !trial, let current = profile(for: id).submission, current.enabled != enable else { return }
         current.setEnabled(enable)
         reset()
     }

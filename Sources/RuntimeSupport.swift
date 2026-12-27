@@ -7,7 +7,7 @@ enum RelayEvent: Equatable {
     case started, stopping, handoff, stopped, sent, queued, steered, uncertain
     case rejected, interrupted, timedOut, permission, counting, retrying, exhausted
     case system(SystemDictationCommand?)
-    case receiverReady, disconnected, otherInput, noInput
+    case receiverReady, disconnected, multipleReceivers, otherInput, noInput
     case manual(ManualReason), preserved(ManualReason), requested(ComposerAction), textRemaining
 
     var title: String {
@@ -32,6 +32,7 @@ enum RelayEvent: Equatable {
         case .retrying: return tr("正在重新打开接收器", "Retrying receiver")
         case .exhausted: return tr("请重新连接接收器", "Reconnect receiver")
         case .receiverReady: return tr("接收器已连接", "Receiver detected")
+        case .multipleReceivers: return ReceiverLink.ambiguous.message
         case .disconnected: return tr("接收器已断开", "Receiver disconnected")
         case .otherInput: return tr("默认输入可能不是 DJI", "Default input may differ")
         case .noInput: return tr("无默认输入", "No default input")

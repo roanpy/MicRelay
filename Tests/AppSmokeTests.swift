@@ -56,6 +56,7 @@ func runAppSmokeTests() {
     let suite = "io.github.roanpy.MicRelay.test." + UUID().uuidString
     let prefs = UserDefaults(suiteName: suite)!
     defer { prefs.removePersistentDomain(forName: suite) }
+    testReleaseSelection()
     let first = Controller(defaults: prefs)
     first.configure()
     first.menuNeedsUpdate(first.menu)
@@ -108,6 +109,11 @@ func runAppSmokeTests() {
     settings.changeApplication()
     precondition(settings.application.numberOfItems == initialItems + 1)
     precondition(first.configuredIDs.isEmpty && first.route(for: otherID) == .disabled)
+    settings.rule.selectItem(withTitle: AppRule.menuOnly.title)
+    settings.changeRule()
+    let restricted = first.profile(for: otherID)
+    precondition(restricted.rule == .menuOnly && restricted.route == .system && restricted.submission == nil)
+    precondition(restricted.manualHint.contains("Fn") && settings.rule.titleOfSelectedItem == AppRule.menuOnly.title)
     settings.rule.selectItem(at: 1)
     settings.changeRule()
     precondition(first.route(for: otherID) == .system)
@@ -154,16 +160,46 @@ func runAppSmokeTests() {
     }
     settings.application.selectItem(at: 0)
     settings.changeApplication()
-    precondition(first.menu.items.filter { $0.action != nil }.count == (AXIsProcessTrusted() ? 4 : 5))
+    precondition(first.menu.items.filter { $0.action != nil && $0.action != #selector(Controller.toggleMenuStyle) }.count == (AXIsProcessTrusted() ? 4 : 5))
     precondition(first.menu.item(withTitle: tr("设置…", "Settings…")) != nil)
     precondition(first.menu.items.allSatisfy { $0.submenu == nil })
     precondition(first.menu.items.filter { $0.action != nil }.allSatisfy { $0.image != nil })
     precondition(first.menu.item(withTag: 101)?.title == (AXIsProcessTrusted() ? first.status : tr("需要辅助功能 · 点下方去授权", "Accessibility required · Allow below")))
     precondition(first.menu.item(withTitle: tr("启用语音控制", "Enable voice control"))?.state == .on)
     precondition(first.item.button?.image?.isTemplate == true)
-    precondition(!MicMark.appIcon.isTemplate)
+    precondition(!MicMark.appIcon.isTemplate && MicMark.appIcon.size.width == 128)
+    for points in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let name = "icon_\(points)x\(points)" + (scale == 2 ? "@2x" : "") + ".png"
+            let data = try! Data(contentsOf: URL(fileURLWithPath: ".build/MicRelay.iconset/" + name))
+            let bitmap = NSBitmapImageRep(data: data)!
+            precondition(bitmap.pixelsWide == points * scale && bitmap.pixelsHigh == points * scale)
+            precondition(bitmap.colorAt(x: 0, y: 0)!.alphaComponent == 0)
+            precondition(bitmap.colorAt(x: points / 2 * scale, y: points / 2 * scale)!.alphaComponent > 0.95)
+        }
+    }
+    precondition(MenuPulse.frames.count == 12 && MenuPulse.frames.allSatisfy { $0.isTemplate && $0.size == MicMark.menuIcon.size })
     precondition(first.statusDot.superview === first.item.button)
     precondition(first.statusDot.hitTest(.zero) == nil)
+    precondition(first.menu.items.filter { $0.action == #selector(Controller.toggleMenuStyle) }.count == 1)
+    first.toggleMenuStyle()
+    precondition(first.monoMenu && first.statusDot.isHidden && first.item.button?.image === MicMark.centeredMenuIcon)
+    first.toggleMenuStyle()
+    precondition(!first.monoMenu && !first.statusDot.isHidden)
+    let pulse = MenuPulse()
+    let demo = NSButton()
+    pulse.render(demo, recording: true, reduced: false)
+    precondition(pulse.animating && demo.image?.isTemplate == true)
+    let frame = demo.image
+    let frameDeadline = ProcessInfo.processInfo.systemUptime + 2
+    while demo.image === frame && ProcessInfo.processInfo.systemUptime < frameDeadline {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+    }
+    precondition(demo.image !== frame)
+    pulse.render(demo, recording: true, reduced: true)
+    precondition(pulse.recording && !pulse.animating && demo.image !== MicMark.menuIcon)
+    pulse.render(demo, recording: false)
+    precondition(!pulse.recording && !pulse.animating && demo.image === MicMark.menuIcon)
     let readyColor: NSColor = first.lastScope ? .systemGreen : .systemGray
     precondition(first.statusDot.color == (AXIsProcessTrusted() ? readyColor : .systemOrange))
     precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
@@ -172,7 +208,7 @@ func runAppSmokeTests() {
     first.testing = true
     first.menuNeedsUpdate(first.menu)
     precondition(first.menu.item(withTitle: tr("结束测试", "End test")) == nil)
-    precondition(first.menu.items.filter { $0.action != nil }.count == (USBReceiver.hasPermission ? 4 : 5) + ((!AXIsProcessTrusted() || !USBReceiver.hasPermission) ? 1 : 0))
+    precondition(first.menu.items.filter { $0.action != nil && $0.action != #selector(Controller.toggleMenuStyle) }.count == (USBReceiver.hasPermission ? 4 : 5) + ((!AXIsProcessTrusted() || !USBReceiver.hasPermission) ? 1 : 0))
     first.testing = false
     let panel = FloatingPanel(owner: first)
     precondition(!panel.canBecomeKey && !panel.canBecomeMain)
@@ -212,7 +248,7 @@ func runAppSmokeTests() {
     precondition(settings.sidebar.selection == .general && settings.rule.isHiddenOrHasHiddenAncestor)
     settings.show(.apps)
     precondition(!settings.rule.isHiddenOrHasHiddenAncestor && settings.dji.isHiddenOrHasHiddenAncestor)
-    precondition(settings.sidebar.buttons.count == 3)
+    precondition(settings.sidebar.buttons.count == SettingsPage.allCases.count && SettingsPage.allCases.count == 4)
     for page in SettingsPage.allCases {
         let tab = settings.sidebar.buttons[page.rawValue]
         precondition(tab.sendAction(tab.action, to: tab.target))
@@ -303,6 +339,13 @@ func runAppSmokeTests() {
     precondition(!panel.compact)
     let texts = panel.contentView!.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
     precondition(texts.contains { $0.stringValue.contains("01:01") })
+    panel.render(.ready, status: "", trial: true)
+    if AXIsProcessTrusted() { precondition(texts.contains { $0.stringValue == tr("听写测试", "Dictation test") }) }
+    panel.render(.recording(false), status: "", trial: true)
+    precondition(texts.contains { $0.stringValue == tr("测试中 · 只停不发", "Test · Stop only") })
+    panel.render(.multiple, status: "Test")
+    precondition(texts.contains { $0.stringValue == PanelState.multiple.display.title })
+    precondition(texts.contains { $0.stringValue == PanelState.multiple.display.hint })
     panel.render(.blocked,status:"Access")
     precondition(texts.contains { $0.stringValue == "Access" })
     panel.render(.ready,status:"Test")
@@ -416,6 +459,15 @@ func runAppSmokeTests() {
     secondSettings.trial.state = .on
     secondSettings.changeTrial()
     precondition(next.trial && !secondSettings.timing.isEnabled && next.auto && !first.trial)
+    let savedMode = next.busyMode, savedTiming = next.delivery
+    precondition(!secondSettings.submit.isEnabled && !next.showQuickBusy)
+    next.menuNeedsUpdate(next.menu)
+    precondition(next.menu.items.filter { $0.action == #selector(Controller.endTrial) }.count == 1)
+    next.endTrial()
+    next.menuNeedsUpdate(next.menu)
+    precondition(!next.trial && next.auto && next.busyMode == savedMode && next.delivery == savedTiming)
+    precondition(next.menu.items.allSatisfy { $0.action != #selector(Controller.endTrial) })
+    next.setTrial(true)
     secondSettings.trial.state = .off
     secondSettings.changeTrial()
     precondition(!next.trial && secondSettings.timing.isEnabled)
@@ -469,6 +521,8 @@ func runAppSmokeTests() {
     precondition(!runIsolated { await next.voice.trigger(target: getpid(), route: .disabled, autoSend: true) }.accepted)
     precondition(!next.voice.observing)
     precondition(secondSettings.help.action == #selector(Controller.help))
+    precondition(secondSettings.sidebar.updates.target === secondSettings)
+    precondition(secondSettings.sidebar.updates.action == #selector(Preferences.checkUpdates))
     precondition(secondSettings.fn.action == #selector(Preferences.changeFn))
     precondition(next.menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.title.isEmpty })
     for source in [Trigger.fn,.receiver] {
@@ -504,4 +558,31 @@ func runAppSmokeTests() {
         exportCandidates(panel, prefs: prefs, directory: folder)
     }
     print("Menu, panel, app rules, sleep/wake and preferences passed", Language.chinese ? "zh" : "en")
+}
+
+private func testReleaseSelection() {
+    func release(_ tag: String, _ draft: Bool = false, _ beta: Bool = true,
+                 _ root: String = "https://github.com/roanpy/MicRelay/releases/download") -> [String: Any] {
+        let base = "MicRelay-0.9.9-beta-build45-universal.dmg"
+        return ["tag_name": tag, "draft": draft, "prerelease": beta, "assets":
+            [base, base + ".sha256"].map { ["name": $0, "browser_download_url": root + "/" + tag + "/" + $0,
+                "state": "uploaded", "digest": "sha256:" + String(repeating: "a", count: 64)] }]
+    }
+    func lookup(_ rows: [[String: Any]], _ build: Int = 44) throws -> BetaUpdate? {
+        try BetaUpdate.available(in: JSONSerialization.data(withJSONObject: rows), version: "0.9.9", build: build)
+    }
+    let tag = "v0.9.9-beta.45"
+    let mixed = [release("v1.3.1", false, false), release("v0.9.9-beta.50", true),
+                 release("v0.9.9-beta.9"), release(tag)]
+    let chosen = try! lookup(mixed)
+    precondition(chosen?.build == 45 && chosen?.download.host == "github.com")
+    precondition(chosen?.digest.count == 64 && chosen?.checksum.lastPathComponent.hasSuffix(".dmg.sha256") == true)
+    precondition(try! lookup(mixed, 45) == nil)
+    precondition(try! lookup([release("v0.9.8-beta.100")]) == nil)
+    var incomplete = release(tag)
+    incomplete["assets"] = []
+    for bad in [release(tag, false, true, "https://example.org"), incomplete, release(tag + "/a"),
+                release("v1.3.1", false, false)] {
+        do { _ = try lookup([bad]); preconditionFailure("Untrusted beta release") } catch {}
+    }
 }

@@ -512,7 +512,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         let tint: NSColor
         switch state {
         case .recording: tint = NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1)
-        case .blocked, .waiting, .check, .unconfirmed:
+        case .blocked, .waiting, .multiple, .check, .unconfirmed:
             tint = NSColor(srgbRed: 1, green: 0.77, blue: 0.35, alpha: 1)
         default: tint = accent
         }
@@ -537,7 +537,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         optics.isHidden = compact
         switch state {
         case .recording: optics.causticColor = NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1)
-        case .blocked, .waiting, .check, .unconfirmed: optics.causticColor = NSColor(srgbRed: 1, green: 0.76, blue: 0.30, alpha: 1)
+        case .blocked, .waiting, .multiple, .check, .unconfirmed: optics.causticColor = NSColor(srgbRed: 1, green: 0.76, blue: 0.30, alpha: 1)
         case .ready: optics.causticColor = accent
         default: optics.causticColor = .clear
         }
@@ -568,10 +568,10 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
 
     func render(_ state: PanelState, status: String, seconds: Int = 0, canSubmit: Bool = false,
                 manualReason: ManualReason? = nil, source: Trigger? = nil, phase: StopPhase? = nil, app: NativeApp? = nil, countdown: ReviewGate? = nil, targetName: String? = nil,
-                delivery: Delivery = .immediate, inputNotice: String? = nil) {
+                delivery: Delivery = .immediate, inputNotice: String? = nil, trial: Bool = false) {
         let changed = self.state != state
         self.state = state
-        let sendVisible = state == .recording(true) && canSubmit
+        let sendVisible = state == .recording(true) && canSubmit && !trial
         let receipt = state == .requested && phase != nil && countdown == nil
         let layoutChanged = !secondary.isHidden != sendVisible || showsReceipt != receipt
         showsReceipt = receipt
@@ -579,7 +579,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         secondary.isHidden = !sendVisible
         if changed || layoutChanged || state == .check {
             switch state {
-            case .recording, .requested, .testing, .check, .unconfirmed, .blocked, .waiting: resize(compact: false)
+            case .recording, .requested, .testing, .check, .unconfirmed, .blocked, .waiting, .multiple: resize(compact: false)
             default:
                 if layoutChanged || !automatic || !compact { resize(compact: false) }
             }
@@ -600,6 +600,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             action.hint = tr("仅停止，不发送", "Stop without sending")
             if sendVisible {
                 hint.stringValue = tr("方块停止 · 纸飞机提交", "Stop or request send")
+            } else if trial {
+                hint.stringValue = tr("测试中 · 只停不发", "Test · Stop only")
             } else if armed && delivery != .immediate {
                 switch delivery {
                 case .confirm: hint.stringValue = tr("再按停止 · 等待确认", "Stop, then confirm")
@@ -628,6 +630,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             }
         case .unconfirmed:
             action.hint = tr("仅关闭提示，不停止或发送", "Dismiss only, without stopping or sending")
+        case .multiple:
+            action.hint = tr("结束按键测试", "End button test")
         case .blocked, .requested, .check:
             hint.stringValue = status
             if hint.intrinsicContentSize.width > hint.frame.width { hint.font = .systemFont(ofSize: 10.5) }
@@ -646,6 +650,11 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             hint.stringValue = prompt.hint
             action.icon = prompt.icon
             action.hint = prompt.icon == "xmark" ? tr("取消发送，保留文字", "Cancel and keep draft") : prompt.hint
+        } else if trial, state == .off || state == .ready {
+            heading.stringValue = tr("听写测试", "Dictation test")
+            hint.stringValue = tr("不发送 · 右键结束测试", "No send · Right-click to end")
+            action.hint = tr("点按测试听写，不发送", "Try dictation without sending")
+            heading.toolTip = targetName
         } else if let targetName, state == .off || state == .ready {
             heading.stringValue = targetName
             heading.toolTip = targetName

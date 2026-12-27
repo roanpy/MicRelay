@@ -1,0 +1,7 @@
+{
+  "format": "MicRelay/2",
+  "groups": [
+    { "mode": "menuOnly", "apps": ["com.apple.Notes", "com.apple.TextEdit"] },
+    { "mode": "system", "apps": ["com.apple.mail"] }
+  ]
+}

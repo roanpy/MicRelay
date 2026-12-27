@@ -78,7 +78,7 @@ if CommandLine.arguments.contains("--fixture") {
                 buttons(["Start voice input (Ctrl+M)", "Send"])
                 return
             }
-            let label = mode == "queue" || mode == "wrong" || mode.hasPrefix("alternate") ? "Queue" : mode == "steer" ? "Steer" : "Send"
+            let label = mode.hasPrefix("queue") || mode == "wrong" || mode.hasPrefix("alternate") ? "Queue" : mode.hasPrefix("steer") ? "Steer" : "Send"
             buttons(mode == "ambiguous" ? ["Dictate","Send","Queue"] : ["Dictate",label])
             if mode == "mutation" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.editor.string = "changed" }
@@ -143,7 +143,7 @@ if CommandLine.arguments.contains("--fixture") {
         bar.addItem(parent)
         let titles = scenario == "systemDuplicate" ? ["Start Dictation…", "Stop Dictation"] :
             [scenario == "systemStop" || scenario == "systemRecall" ? "Stop Dictation" :
-                scenario == "systemMissing" ? "Start Voice Call" : "Start Dictation…"]
+                ["systemMissing", "systemMenuMissing"].contains(scenario) ? "Start Voice Call" : "Start Dictation…"]
         for title in titles {
             let item = edit.addItem(withTitle: "Fixture " + title, action: #selector(Fixture.dictationItem(_:)), keyEquivalent: "")
             item.target = fixture
@@ -260,14 +260,16 @@ func writeEnter(_ value: String) throws {
     #endif
     if name.hasPrefix("system") {
         let result = runIsolated { await voice.trigger(target: focus.pid, route: .system, autoSend: true, source: .fn,
-                                   expected: focus, startOnly: name == "systemRecall") }
+                                   expected: focus, startOnly: name == "systemRecall",
+                                   rule: name.hasPrefix("systemMenu") ? .menuOnly : .system) }
         Thread.sleep(forTimeInterval: 0.25)
         control.fileHandleForWriting.write(Data([1]))
         child.waitUntilExit()
         let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let expected = name == "systemStart" ? "1,0,0,0,0" : name == "systemStop" ? "0,1,0,0,0" : "0,0,0,0,0"
-        let ok = !voice.observing && counts == expected && result.accepted == (expected != "0,0,0,0,0")
+        let expected = ["systemStart","systemMenuStart"].contains(name) ? "1,0,0,0,0" : name == "systemStop" ? "0,1,0,0,0" : "0,0,0,0,0"
+        let strict = name != "systemMenuMissing" || result.message == tr("编辑菜单中未找到听写", "No Dictation command in Edit")
+        let ok = strict && !voice.observing && counts == expected && result.accepted == (expected != "0,0,0,0,0")
         print(name, counts, result.message, ok ? "PASS" : "FAIL")
         fflush(stdout)
         return ok
@@ -307,9 +309,10 @@ func writeEnter(_ value: String) throws {
     let auto = name != "manual"
     let timing: Delivery = ["confirm","alternateConfirm","returnDuringReview"].contains(name) ? .confirm : name == "ten" ? .ten :
         ["five","mutation","cancel"].contains(name) ? .five : .immediate
-    let busy: BusyMode = name == "queue" ? .queue : ["steer","wrong"].contains(name) || name.hasPrefix("alternate") && name != "alternateManual" ? .steer : .manual
+    let wantsSteer = name.hasPrefix("steer") || name == "wrong" || (name.hasPrefix("alternate") && name != "alternateManual")
+    let busy: BusyMode = name.hasPrefix("queue") ? .queue : wantsSteer ? .steer : .manual
     let first = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
-                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", viaButton: ["agButton","codexButton"].contains(name)) }
+                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", rule: ["agButton","codexButton"].contains(name) ? .nativeButton : .inherit) }
     if name == "startupGap" {
         fixtureMissingFocus = true
         defer { fixtureMissingFocus = false }
@@ -359,10 +362,18 @@ func writeEnter(_ value: String) throws {
     let start = ProcessInfo.processInfo.systemUptime
     var result: TriggerResult?
     var reviewed = false
+    var dispatchChecks = 0
     var elapsed = 0.0
     for _ in 0..<105 {
         Thread.sleep(forTimeInterval: 0.15)
-        result = voice.checkStop(auto: auto, mode: busy, delivery: timing)
+        result = voice.checkStop(auto: auto, mode: busy, delivery: timing) {
+            dispatchChecks += 1
+            #if SYNTHETIC_INPUT
+            if name == "queueLateKey" { FixtureInput.keyCount &+= 1 }
+            if name == "steerLateClick" { FixtureInput.clickCount &+= 1 }
+            #endif
+            return !name.hasSuffix("Revoked")
+        }
         if let review = voice.review, !reviewed {
             reviewed = true
             if name == "returnDuringReview" { try writeEnter("cmdAlways") }
@@ -382,7 +393,7 @@ func writeEnter(_ value: String) throws {
         }
         if result != nil { break }
     }
-    for _ in 0..<3 { if voice.checkStop(auto: auto, mode: busy, delivery: timing) != nil { return false } }
+    for _ in 0..<3 { if voice.checkStop(auto: auto, mode: busy, delivery: timing, canDispatch: { preconditionFailure("Repeated dispatch") }) != nil { return false } }
     control.fileHandleForWriting.write(Data([1]))
     child.waitUntilExit()
     let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
@@ -399,7 +410,11 @@ func writeEnter(_ value: String) throws {
     }
     let returnBlocked = !name.hasPrefix("return") ||
         (result?.accepted == false && result?.message == tr("请检查回车发送设置，未发送", "Check Enter-to-send · Not sent"))
-    let ok = returnBlocked && counts == events && expected == result?.phase && (timing == .immediate || reviewed) &&
+    let blockedAtBoundary = name.hasSuffix("Revoked") || name == "queueLateKey" || name == "steerLateClick"
+    let barrierOK = blockedAtBoundary
+        ? dispatchChecks == 1 && result?.message == tr("提交条件变化，已保留文字", "State changed · Draft kept")
+        : dispatchChecks == (events == "1,1,0,0,0" ? 0 : 1)
+    let ok = barrierOK && returnBlocked && counts == events && expected == result?.phase && (timing == .immediate || reviewed) &&
         (name != "five" && name != "ten" || elapsed >= timing.seconds + 0.45) && !voice.observing
     print(name, counts, result?.message ?? "cancelled", ok ? "PASS" : "FAIL")
     fflush(stdout)
@@ -408,7 +423,8 @@ func writeEnter(_ value: String) throws {
 var cases = ["single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
-cases += ["coldStart","startupGap","alternateToolbar","focusReady","focusCancel","focusReset","focusInput","systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall"]
+cases += ["queueLateKey","steerLateClick","queueRevoked","sendRevoked","alternateRevoked"]
+cases += ["coldStart","startupGap","alternateToolbar","focusReady","focusCancel","focusReset","focusInput","systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall","systemMenuStart","systemMenuMissing"]
 cases += ["returnMissing","returnChanged","returnOverride","returnDuringReview"]
 cases += ["alternateDisabled","alternateDelayed","alternateEnabled","alternateMissing","alternateAfterKey","alternateSingle","alternateAttachment","alternateClick","alternateKey","alternateModifier"]
 #endif

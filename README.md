@@ -1,11 +1,36 @@
-<p align="center"><img src="docs/icon.png" width="88" alt="带防风毛套的无线领夹麦克风"></p>
-<h1 align="center">MicRelay · Mac 听写遥控器</h1>
-<p align="center"><strong>按一下开始说，再按一下结束。是否发送，由当前应用的规则决定。</strong></p>
-<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.38">下载 0.9.9 Beta 38 和校验文件</a> · <a href="SECURITY.md">隐私</a> · <a href="LICENSE">MIT</a></p>
+<div align="center">
 
-MicRelay 是 macOS 菜单栏工具。用双击 Fn、DJI 发射器按键、自定义快捷键或悬浮麦克风，控制当前输入框的听写。**不需要外置麦克风**。收音和语音识别由目标应用或 macOS 处理。
+<img src="docs/previews/cover-zh.png" width="100%" alt="MicRelay · Mac 听写遥控器">
 
-<p align="center"><img src="docs/previews/comparison-zh.png" width="680" alt="Build 38 浮窗模拟预览，自动发送与手动核对两种操作"></p>
+# MicRelay · Mac 听写遥控器
+
+**简体中文** · [English](README.en.md)　·　[**下载通用安装包**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.45/MicRelay-0.9.9-beta-build45-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.45/MicRelay-0.9.9-beta-build45-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.45)
+
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
+![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
+![Beta 45](https://img.shields.io/badge/0.9.9-Beta_45-13665d)
+[![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
+
+</div>
+
+用 Mac 自带麦克风就能开始。在 Codex 里双击 Fn，说完再双击。也可以用 DJI 发射器、自己设的组合键或悬浮按钮。**默认把文字留给你检查**，需要时再为 Codex 开启自动发送。
+
+> **安装前请注意**　当前测试版采用临时签名，未经 Apple 公证。请先核对下载来源和校验值。
+
+[安装](#install) · [第一次听写](#start) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
+
+| 我想做什么 | 怎么用 | 停止后 |
+| --- | --- | --- |
+| 给 Codex 口述一段需求 | 进入原对话，在空白输入框触发听写 | 默认保留草稿，可选确认后发送或倒计时 |
+| Codex 工作时补充一句 | 录音前在菜单栏选择「排队」或「插队」 | 根据可用动作请求排队或引导当前任务 |
+| 给备忘录或其他编辑器输入文字 | 在应用规则里启用系统听写 | 自己确认、编辑和发送 |
+| 离开键盘也能启停 | 连接 DJI USB 接收器，每次短按一下配对键 | 沿用目标应用的规则，录音来源仍由系统或应用选择 |
+
+下图使用示例配置展示同一次听写的两种结果。
+
+<p align="center"><img src="docs/previews/comparison-zh.png" width="680" alt="自动发送和手动核对的浮窗示例"></p>
+
+<a id="install"></a>
 
 ## 安装
 
@@ -14,16 +39,21 @@ macOS 14 及以上，通用 DMG 包含 Apple Silicon 和 Intel 两种架构。�
 **临时签名，未经 Apple 公证。** macOS 可能阻止打开。下载 DMG 和同名校验文件，在下载目录执行以下命令。若校验不符，请勿安装。系统拦截时可审查源码后在本机构建。
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.9-beta-build38-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.9-beta-build45-universal.dmg.sha256
 ```
 
 退出并备份原应用，打开映像，将 MicRelay 拖入「应用程序」，推出映像后启动。只运行一个副本。升级沿用已有偏好，**请先核对自动发送设置**。若需要回退，退出新版并恢复已备份的应用。
 
+<a id="start"></a>
+
 ## 第一次使用
 
-1. 打开 **设置 → 操作与设备**，前往「隐私与安全性」允许「辅助功能」。接管 DJI 按键还需要「输入监控」。若旧项已开启仍无效，移除旧项、添加正在运行的副本并重新打开应用。请勿把设备能收音当成按键已接管。
-2. 在 **常用** 选择触发方式。建议先开 **操作与设备 → 仅测试启停**，在当前对话的空输入框测试。说完等文字稳定，再重复相同动作。确认波形消失、文字保留后关闭测试。退出 MicRelay 也会结束测试模式。
-3. 回到 **应用规则**，选目标应用，点 **兼容性自检** 查看快捷键、权限、设备和提交条件。自检不会启动应用、录音或发消息。
+1. **授权。** 打开「设置 → 权限与检查」。启用辅助功能。只有使用 DJI 按键才需要输入监控。点「打开设置」，把授权卡片上的图标拖进列表，或用「＋」选择正在运行的 MicRelay。打开开关后回来点「重新检查」，必要时点「重新打开应用」。
+2. **选一种触发方式。** 先试悬浮按钮，或在「常用」里打开双击 Fn。点「测试听写」暂时禁止自动发送。按键计数只用于检查接收器，不能代替听写测试。
+3. **试一句话。** 回到已有对话，点空输入框。触发一次，看到波形后说话，等文字稳定再用同一种方式停止。波形消失且文字保留即通过。结束测试前核对原有发送设置。
+4. **按应用检查。** 在「应用规则」里选中应用，点「兼容性自检」。也可以在「权限与检查」里查看 Codex 听写、回车发送和插队的按键设置。检查不会启动录音或发送消息。
+
+<p align="center"><img src="docs/previews/settings-zh.png" width="48%" alt="常用设置"> <img src="docs/previews/access-light-zh.png" width="48%" alt="权限和快捷键检查"></p>
 
 | 触发方式 | 设置与操作 |
 | --- | --- |
@@ -32,13 +62,25 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build38-universal.dmg.sha256
 | 全局或应用快捷键 | 在「常用」录入至少两个修饰键和一个字母、数字或空格。「应用规则」可为单个应用覆盖。Delete 清除，Esc 取消。部分第三方冲突无法检测。 |
 | 悬浮按钮 | 点麦克风，方形键只停止。拖到屏幕边缘可收为水滴，点水滴只展开。右键打开菜单或退出。图标与浮窗不透明度可调 40%–100%。 |
 
-<p align="center"><img src="docs/previews/settings-zh.png" width="48%" alt="常用设置与触发方式"> <img src="docs/previews/actions-zh.png" width="48%" alt="控制目标、仅测试启停、设备与权限"></p>
+<a id="menu"></a>
+
+## 菜单栏与悬浮窗
+
+勾选「单色菜单栏图标」让麦克风跟随菜单栏明暗。确认听写后，旁边的三条声波开始起伏。它们表示听写状态，不测量音量。系统开启「减少动态效果」时声波保持静止。
+
+<p align="center"><img src="docs/previews/menu-zh.gif" width="490" alt="浅色和深色的待机与听写动画"></p>
 
 截图使用示例偏好。全新安装默认关闭双击 Fn、DJI 按键与自动发送。菜单栏图标支持按住 Option 点按暂停或恢复，按住 Shift 点按进入或退出 DJI 计数测试。设置窗口获得焦点时暂停快捷键。只隐藏浮窗不会暂停控制。
+
+<p align="center"><img src="docs/previews/surface-zh.png" width="620" alt="悬浮图标透明度和两侧收起状态"></p>
+
+<a id="codex"></a>
 
 ## 在 Codex 中发送或插队
 
 **设置 → 应用规则 → Codex → 原生听写（默认）**。在这里开启「停止后自动发送」。短指令可以选核对后立即发送，重要内容建议手动核对。录音前可从菜单栏或右键菜单快切忙时处理。
+
+<p align="center"><img src="docs/previews/busy-zh.png" width="250" alt="忙时操作快切"></p>
 
 | 选择 | 停止后的行为 |
 | --- | --- |
@@ -50,13 +92,20 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build38-universal.dmg.sha256
 
 <p align="center"><img src="docs/previews/codex-zh.png" width="570" alt="Codex 自动发送、插队引导和常用对话"></p>
 
+<details>
+<summary>展开查看启动、焦点和发送保护条件</summary>
+
 - **启动与停止**　优先用 ⌘⇧D，检测到改键时可通过明确的听写按钮启动。再次触发会尝试用 Esc 停止。波形还在时，请点 Codex 的方形停止键。关闭 MicRelay 提示或退出程序不会结束目标应用的录音。
-- **首次焦点缺失**　Build 38 在当前 Codex 进程和原窗口内短暂等待，连续确认同一输入框才继续。通过缺失焦点恢复的这一轮只听写、手动发送。若仍提示点入输入框，先确认没有波形，再点原对话的输入框。不会自动新建聊天。
+- **首次焦点缺失**　MicRelay 在当前 Codex 进程和原窗口内短暂等待，连续确认同一输入框才继续。通过缺失焦点恢复的这一轮只听写、手动发送。若仍提示点入输入框，先确认没有波形，再点原对话的输入框。不会自动新建聊天。
 - **发送保护**　开始前应是无附件的空框。两次触发需使用同一来源，间隔至少 0.8 秒且少于 5 分钟。已有草稿、额外键鼠操作、跨设备停止、切换窗口或打开菜单会阻止自动提交或中止跟踪。系统无法保证识别所有附件及同窗口内的对话切换。
 - **操作选择**　停止后最多等 5 秒，核对文字长度大于 1 且至少稳定 450 毫秒、工具栏已退出、提交动作唯一可用。普通发送要求明确的回车发送设置且无冲突，定向发送一次 Return。排队或原生插队使用对应按钮。仅在唯一动作是排队、已选插队引导且 Codex 26.1218.51550 的回车、排队和快捷键设置均匹配时，才改用一次 ⌘Return。检查失败保留文字，绝不补发。
 - **提交反馈**　「已请求」仅表示动作已发出。「输入框已清空」只说明本机观察到变化。插队后若工具栏短暂获得焦点，MicRelay 会继续观察原输入框，不会抢回焦点或发送第二次。看到「请查看当前对话」或「文字仍在」时先查对话和队列，避免重复。
 
 <p align="center"><img src="docs/previews/delivery-zh.png" width="550" alt="已请求插队、输入框已清空、文字仍在和待核对的区别"></p>
+
+</details>
+
+<a id="apps"></a>
 
 ## 为其他应用配置规则
 
@@ -66,7 +115,23 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build38-universal.dmg.sha256
 - 可从[规则示例](Examples/assistants.json)导入，合并前先核对应用标识。导入不会授予发送权限，也不会覆盖快捷键、目标或常用对话。支持识别应用不代表已经完成真机适配。
 - **操作与设备** 可固定应用或锁定刚才的窗口。固定后对应按键可跨应用唤起目标。若应用刚启动，请先选对话再触发。窗口锁重启后失效，也无法区分同窗对话。在 Codex 规则中可保存本机对话链接，从菜单单独打开，确认目标后再听写。
 
-<p align="center"><img src="docs/previews/manual-light-zh.png" width="530" alt="使用 Gemini 作为配置系统听写的示例"></p>
+用[分组示例](Examples/groups.json)一次配置多款应用。导入前可预览，回退前请阅读[规则格式与迁移](docs/WORKFLOWS.md#build-42)。
+
+<p align="center"><img src="docs/previews/manual-light-zh.png" width="48%" alt="Gemini 系统听写示例"> <img src="docs/previews/antigravity-zh.png" width="48%" alt="Antigravity 实验规则"></p>
+
+<a id="faq"></a>
+
+## 常见问题
+
+| 现象 | 先检查这里 |
+| --- | --- |
+| 双击 Fn 没反应 | 先关闭设置窗口。查看「权限与检查」里的 Fn 状态。系统听写仍占用这个手势时，先改用自定义组合键。 |
+| DJI 按键还在调音量 | 核对输入监控、接收器型号和按键计数。能收音只说明音频连接正常。 |
+| 已授权却仍提示未授权 | 用授权卡片点按定位当前副本。系统列表若指向旧副本，移除旧项后重新添加，再重启。 |
+| 听写停了，文字还在 | 检查测试模式、原草稿、触发来源和忙时规则。去「操作与设备 → 最近操作」查看原因，先确认队列再决定是否手动发。 |
+| 怎样在线更新 | 在设置侧栏点「检查更新」。只在点按时查询本仓库公开的 0.x Beta。浏览器下载安装包，核对 SHA-256 后手动替换。历史 1.x 不会作为本测试线的升级推送。 |
+
+<p align="center"><img src="docs/previews/actions-zh.png" width="500" alt="目标窗口、按键测试和最近操作"></p>
 
 ## 隐私与验证
 
@@ -74,14 +139,14 @@ MicRelay 不录音、不使用剪贴板、不保存对话、不在后台联网�
 
 优先支持 DJI USB `2ca3:4011`，`2ca3:4008` 为实验选项。接管选定的消费控制接口可能影响其他媒体键，关闭 DJI 或退出可释放。蓝牙直连、通用耳机按键和实体 Intel Mac 尚未验证。
 
-Build 37 在 Codex 桌面版 26.1218.51550 实测 Fn 和 DJI 的启停、普通自动发送及插队，四次提交各收到一次。**Build 38 的焦点修复仍待真机复测**。详见[发布说明](RELEASE.md)、[兼容性与测试](docs/COMPATIBILITY.md#build-38)、[跨应用工作流](docs/WORKFLOWS.md)和[安全说明](SECURITY.md)。
+Build 45 通过 Apple Silicon 与 Rosetta 的本地模拟测试。Build 37 曾在 Codex 26.1218.51550 上实测 Fn 和 DJI 启停、普通发送与插队。新版本的硬件和真实提交仍需复测。详见[本版说明](RELEASE.md)、[测试范围](docs/COMPATIBILITY.md#build-45)、[工作流](docs/WORKFLOWS.md)和[隐私边界](SECURITY.md)。
 
 ## 从源码构建
 
 使用 macOS、Swift 6.2 工具链，审查脚本后执行。`./build.sh` 在 `.build/MicRelay.app` 生成本机应用。`./Tools/package.sh` 在干净的源码目录生成通用 DMG 和校验文件。
 
 ```sh
-git clone --branch v0.9.9-beta.38 https://github.com/roanpy/MicRelay.git
+git clone --branch v0.9.9-beta.45 https://github.com/roanpy/MicRelay.git
 cd MicRelay
 ./build.sh test
 ./build.sh
@@ -90,6 +155,8 @@ cd MicRelay
 ```
 
 隔离测试只操作合成控件。贡献前请阅读 [AGENTS.md](AGENTS.md)。报告问题时附版本、设备型号和复现步骤，请勿附上聊天记录、设备序列号或未脱敏的截图。
+
+运行 `./Tools/preview.sh` 可在 `.build` 内重建双语界面图、菜单栏动图和封面。应用图标的 10 个规格由同一张[薄荷钛黑母图](Resources/MintMic.png)生成。
 
 ## 许可与来源
 

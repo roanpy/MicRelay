@@ -3,7 +3,7 @@ import Foundation
 /// Only explicit adapter selections are portable. Device grants, activation and
 /// send policy always stay local. Decode and validate the entire file first.
 struct RuleFile {
-    enum Invalid: Error { case format, rule, tooMany, stale }
+    enum Invalid: Error { case format, rule, tooMany, stale, duplicate }
     static let limit = 65536
     static let maxRules = 100
     let rules: [String: String]
@@ -21,14 +21,45 @@ struct RuleFile {
     }
     init(data: Data) throws {
         guard data.count <= Self.limit,
-              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(root.keys) == ["format", "rules"], root["format"] as? String == "MicRelay/1",
-              let rules = root["rules"] as? [String: String] else { throw Invalid.format }
-        try self.init(rules)
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Invalid.format }
+        switch root["format"] as? String {
+        case "MicRelay/1":
+            guard Set(root.keys) == ["format", "rules"], let rules = root["rules"] as? [String: String],
+                  !rules.values.contains(AppRule.menuOnly.rawValue) else { throw Invalid.format }
+            try self.init(rules)
+        case "MicRelay/2":
+            guard Set(root.keys) == ["format", "groups"],
+                  let groups = root["groups"] as? [[String: Any]] else { throw Invalid.format }
+            var expanded = [String: String]()
+            for group in groups {
+                guard Set(group.keys) == ["mode", "apps"], let mode = group["mode"] as? String,
+                      let apps = group["apps"] as? [String], !apps.isEmpty else { throw Invalid.format }
+                for id in apps {
+                    guard expanded[id] == nil else { throw Invalid.duplicate }
+                    guard expanded.count < Self.maxRules else { throw Invalid.tooMany }
+                    expanded[id] = mode
+                }
+            }
+            // All adapters and local restrictions are checked after expansion.
+            try self.init(expanded)
+        default: throw Invalid.format
+        }
     }
-    func data() throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["format": "MicRelay/1", "rules": rules],
-                                   options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+
+    var requiresGroups: Bool { rules.values.contains(AppRule.menuOnly.rawValue) }
+
+    func data(grouped: Bool = false) throws -> Data {
+        let root: [String: Any]
+        if grouped || requiresGroups {
+            let byMode = Dictionary(grouping: rules, by: \.value)
+            let groups: [[String: Any]] = byMode.keys.sorted().map {
+                ["mode": $0, "apps": byMode[$0, default: []].map(\.key).sorted()]
+            }
+            root = ["format": "MicRelay/2", "groups": groups]
+        } else {
+            root = ["format": "MicRelay/1", "rules": rules]
+        }
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     }
     struct Merge {
         let before: [String: String]
@@ -85,6 +116,9 @@ struct AppProfile {
     }
 
     var manualHint: String {
+        if route == .system && rule == .menuOnly {
+            return tr("只调用编辑菜单中的听写命令。找不到时不模拟 Fn，发送需手动确认。", "Use Dictation from Edit only. No Fn fallback. Review and send manually.")
+        }
         switch route {
         case .disabled:
             return tr("此应用已停用。选择听写方式后，可单独设置触发键。", "This app is off. Choose a dictation mode to enable its shortcut.")
@@ -153,6 +187,7 @@ struct TriggerSummary {
 
 extension AppProfile {
     var finishLabel: String {
+        if route == .system && rule == .menuOnly { return tr("仅菜单 · 手动发送", "Menu · Manual send") }
         switch route {
         case .disabled: return tr("此应用未启用", "Off for this app")
         case .system: return tr("系统听写 · 手动发送", "macOS · Manual send")

@@ -130,7 +130,7 @@ extension Controller {
             guard editor.pid == pid, Dictation.input == initial else { return invalid }
             return await self.voice.trigger(target: pid, route: profile.route, autoSend: autoSend,
                 source: source, expected: editor, startOnly: startOnly || cold, recoveredFocus: cold,
-                viaButton: profile.rule == .nativeButton) {
+                rule: profile.rule) {
                     allowed() && (!self.needsLock || self.windowLock?.matches(editor) == true)
                 }
         }, completion: completion)

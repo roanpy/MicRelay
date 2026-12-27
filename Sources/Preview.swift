@@ -99,7 +99,7 @@ func exportCandidates(_ panel: FloatingPanel, prefs: UserDefaults, directory: St
 #endif
 
 #if SMOKE_TEST
-/// Only vector artwork from this process. No desktop screenshots or live input.
+/// Only bundled artwork and views from this process. No desktop screenshots or live input.
 @MainActor
 func exportSurfaceStudy(_ directory: String) {
     let canvas = NSImage(size: NSSize(width: 620, height: 320))

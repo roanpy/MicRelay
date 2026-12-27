@@ -107,7 +107,7 @@ enum CodexBinding {
         return .verified
     }
 
-    private static func checkFile(_ check: (Data) -> Bool) -> Bool {
+    static func checkFile(_ check: (Data) -> Bool) -> Bool {
         let url = home.appendingPathComponent("keybindings.json")
         do {
             return check(try Data(contentsOf: url))

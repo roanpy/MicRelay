@@ -16,7 +16,7 @@ struct SetupCheck {
     }
 
     enum Target { case missing, disabled, paused, counting, other, stale, selected }
-    enum Receiver { case off, permission, model, pending, connected }
+    enum Receiver { case off, permission, model, pending, ambiguous, connected }
     let target: Target
     let accessible: Bool
     let triggers: TriggerSummary
@@ -28,6 +28,7 @@ struct SetupCheck {
     let defaultBinding: Bool
     let plainReturn: CodexBinding.ReturnCheck?
     let steer: CodexBinding.ReturnCheck?
+    var keyWarning: String? = nil
 
     var rows: [Row] {
         [targetRow, accessRow, triggerRow, receiverRow, routeRow, finishRow]
@@ -47,11 +48,12 @@ struct SetupCheck {
     private var accessRow: Row {
         Row(accessible ? .matched : .review, tr("辅助功能", "Accessibility"),
             accessible ? tr("已允许控制界面。", "Access granted.") :
-                tr("前往「操作与设备」授权后重新检查。", "Grant access in Controls and check again."))
+                tr("前往「权限与检查」授权后重新检查。", "Grant access in Access & keys and check again."))
     }
     private var triggerRow: Row {
         let title = tr("触发方式", "Triggers")
         if invalidKey { return Row(.review, title, tr("应用快捷键无效。请重新录入或移除。", "Record or remove the invalid app shortcut.")) }
+        if let keyWarning { return Row(.review, title, keyWarning) }
         if fnConflict { return Row(.review, title, tr("双击 Fn 被占用或不可用。检查键盘设置或改用快捷键。", "Double Fn unavailable. Check Keyboard settings or use a shortcut.")) }
         if triggers.isEmpty { return Row(.review, title, tr("请在「常用」中启用至少一种触发方式。", "Enable a trigger in General.")) }
         return Row(.info, title, triggers.detail)
@@ -59,8 +61,9 @@ struct SetupCheck {
     private var receiverRow: Row {
         switch receiver {
         case .off: return Row(.info, "DJI", tr("已关闭。键盘和悬浮窗无需接收器。", "Off. Keyboard and panel work without a receiver."))
-        case .permission: return Row(.review, "DJI", tr("请在「操作与设备」授权输入监控。仅影响 DJI。", "Allow Input Monitoring in Controls for DJI only."))
+        case .permission: return Row(.review, "DJI", tr("请在「权限与检查」授权输入监控。仅影响 DJI。", "Allow Input Monitoring in Access & keys for DJI only."))
         case .model: return Row(.review, "DJI", tr("请在「操作与设备」选择接收器型号。", "Select a receiver in Controls."))
+        case .ambiguous: return Row(.review, "DJI", ReceiverLink.ambiguous.message)
         case .pending: return Row(.info, "DJI", tr("回到目标应用后检查连接，短按一次测试。", "Return to the app and check the receiver connection."))
         case .connected: return Row(.matched, "DJI", tr("接收器在线。收音来源由目标应用决定。", "Connected. The app chooses the audio source."))
         }
@@ -115,9 +118,18 @@ extension Controller {
         if !enabled { device = .off }
         else if !USBReceiver.hasPermission { device = .permission }
         else if ReceiverProfile.configured(defaults) == nil { device = .model }
-        else { device = listening && receiver.connected ? .connected : .pending }
+        else {
+            switch listening ? receiver.link : .waiting {
+            case .ambiguous: device = .ambiguous
+            case .ready: device = .connected
+            case .waiting: device = .pending
+            }
+        }
 
         let key = configuredShortcut(for: id)
+        let system = SystemShortcuts.current
+        let warning = key?.conflict(in: system)?.message ??
+            (id == NativeApp.codex.rawValue && key?.codexMatch() == .conflict ? Shortcut.Conflict.codexCustom.message : nil)
         let native = info != nil && profile.submission != nil
         let send = native && !trial && profile.submission?.enabled == true
         let checkSteer = send && profile.submission?.mode == .steer
@@ -126,9 +138,11 @@ extension Controller {
             fnConflict: fnEnabled && FnShortcut.binding != .free,
             invalidKey: appShortcuts[id] != nil && key == nil,
             receiver: device, route: profile.route, finish: profile.summary(trial: trial),
-            defaultBinding: !native || CodexBinding.usesDefault,
-            plainReturn: send ? CodexBinding.plainCheck() : nil,
-            steer: checkSteer ? CodexBinding.steerCheck(version: info?["CFBundleShortVersionString"] as? String) : nil)
+            defaultBinding: !native || (CodexBinding.usesDefault && !system.contains(2, [.command, .shift])),
+            plainReturn: send ? (system.contains(36, []) ? .binding : CodexBinding.plainCheck()) : nil,
+            steer: checkSteer ? (system.contains(36, [.command]) ? .binding :
+                CodexBinding.steerCheck(version: info?["CFBundleShortVersionString"] as? String)) : nil,
+            keyWarning: warning)
     }
 }
 
@@ -140,7 +154,7 @@ enum SetupSheet {
         alert.informativeText = tr("仅检查当前配置。请回到目标应用，在空输入框中测试启停。", "Setup only. Test start and stop in an empty editor in the app.")
         alert.accessoryView = content(check.rows, id: id)
         alert.addButton(withTitle: tr("完成", "Done"))
-        alert.addButton(withTitle: SettingsPage.actions.title)
+        alert.addButton(withTitle: SettingsPage.access.title)
         return alert
     }
 

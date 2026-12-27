@@ -1,166 +1,5 @@
 import Foundation
 
-enum AppRule: String, CaseIterable {
-    // Keep the old Antigravity value readable without applying it to other apps.
-    case inherit, system, disabled, antigravity, buttons, nativeButton
-    var title: String {
-        switch self {
-        case .nativeButton: return tr("按钮启动 · 手动发送", "Button · Manual send")
-        case .antigravity: return tr("原生听写（实验）", "Native (experimental)")
-        case .buttons: return tr("识别听写按钮（实验）", "Dictation buttons (beta)")
-        case .inherit: return tr("跟随全局设置", "Use global setting")
-        case .system: return tr("系统听写 · 手动发送", "macOS Dictation")
-        case .disabled: return tr("停用", "Disabled")
-        }
-    }
-
-    static func choices(for id: String?, systemOnly: Bool, saved: AppRule) -> [AppRule] {
-        guard let id, Route.configurable(id) else { return [.inherit, .disabled] }
-        var choices: [AppRule] = [.inherit, .system, .disabled]
-        if NativeApp.presets.contains(where: { $0.rawValue == id }), !systemOnly || saved == .nativeButton {
-            choices.append(.nativeButton)
-        }
-        if id != NativeApp.codex.rawValue {
-            let option: AppRule = id == NativeApp.antigravity.rawValue ? .antigravity : .buttons
-            if !systemOnly || saved == option { choices.append(option) }
-        }
-        return choices
-    }
-}
-
-// Only built-in profiles can send shortcuts. A user-selected app gets
-// an exact bundle match and the manual, control-only adapter.
-struct NativeApp: Equatable {
-    let rawValue: String
-    let name: String
-    let shortName: String
-    private init(_ id: String, name: String, short: String) {
-        self.rawValue = id
-        self.name = name
-        shortName = short
-    }
-    static let codex = NativeApp("com.openai.codex", name: "Codex", short: "Codex")
-    static let antigravity = NativeApp("com.google.antigravity", name: "Antigravity", short: "AG")
-    static let presets = [codex, antigravity]
-
-    static func buttons(for id: String) -> NativeApp? {
-        guard Route.configurable(id), !presets.contains(where: { $0.rawValue == id }) else { return nil }
-        return NativeApp(id, name: id, short: tr("听写", "Voice"))
-    }
-    var route: Route { self == .codex ? .codex : .controls(self) }
-    var canSubmit: Bool { self == .codex }
-    var allowsControlM: Bool { self == .antigravity }
-    func matches(_ bundle: String?, route: Route) -> Bool {
-        bundle == rawValue && route == self.route
-    }
-}
-
-enum VoiceControl: Equatable {
-    case start, stop
-    private static let starts: Set<String> = ["Start dictation", "Start voice input", "Start voice dictation",
-        "开始听写", "开始语音输入", "開始聽寫", "開始語音輸入"]
-    private static let stops: Set<String> = ["Stop dictation", "Stop voice input", "Stop voice dictation",
-        "停止听写", "停止语音输入", "停止聽寫", "停止語音輸入"]
-
-    // Only a shortcut advertised on the specific dictation control is trusted.
-    // Control-M has terminal semantics. A generic mic, live call or mute is never eligible.
-    struct Match: Equatable {
-        let action: VoiceControl
-        let shortcut: Bool
-    }
-    static func match(_ label: String, help: String = "") -> Match? {
-        let shortcuts = ["Ctrl+M", "Control+M", "⌃M"]
-        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "Ctrl + M", with: "Ctrl+M")
-            .replacingOccurrences(of: "Control + M", with: "Control+M")
-        for (action, names) in [(VoiceControl.start, starts), (.stop, stops)] {
-            if names.contains(name) {
-                let key = help.replacingOccurrences(of: " ", with: "")
-                return Match(action: action, shortcut: shortcuts.contains(key))
-            }
-            for key in shortcuts {
-                for suffix in [" (" + key + ")", "（" + key + "）", " " + key] where name.hasSuffix(suffix) {
-                    if names.contains(String(name.dropLast(suffix.count))) {
-                        return Match(action: action, shortcut: true)
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    static func next(session: Bool, current: VoiceControl?, age: Double) -> VoiceControl? {
-        if !session { return current == .start ? .start : nil }
-        guard current == .stop, age >= 0.8, age < 300 else { return nil }
-        return .stop
-    }
-}
-
-struct ManualStopGate {
-    enum Outcome { case waiting, stopped, unknown }
-    private var idleAt: Double?
-    mutating func sample(age: Double, sameFocus: Bool, control: VoiceControl?) -> Outcome {
-        guard sameFocus, age >= 0, age < 5 else { return .unknown }
-        guard control == .start else { idleAt = nil; return .waiting }
-        guard let idleAt else { self.idleAt = age; return .waiting }
-        return age - idleAt >= 0.25 ? .stopped : .waiting
-    }
-}
-
-enum Route: Equatable {
-    case codex, system, disabled, controls(NativeApp)
-    static let antigravity = Route.controls(.antigravity)
-    var native: NativeApp? {
-        switch self {
-        case .codex: return .codex
-        case .controls(let app): return app
-        case .system, .disabled: return nil
-        }
-    }
-
-    static func configurable(_ id: String) -> Bool {
-        !id.isEmpty && id == id.trimmingCharacters(in: .whitespacesAndNewlines) &&
-            !id.contains("/") && !terminal(id) && id != "io.github.roanpy.MicRelay"
-    }
-    static func terminal(_ bundle: String?) -> Bool {
-        ["com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty","dev.warp.Warp-Stable"].contains(bundle ?? "")
-    }
-
-    static func select(_ bundle: String?, systemOnly: Bool, rule: AppRule = .inherit, scoped: Bool = false) -> Route {
-        if rule == .nativeButton {
-            guard let host = NativeApp.presets.first(where: { $0.rawValue == bundle }) else { return .disabled }
-            return systemOnly ? .system : host.route
-        }
-        if rule == .buttons {
-            guard let bundle, let app = NativeApp.buttons(for: bundle) else { return .disabled }
-            return systemOnly ? .system : app.route
-        }
-        if scoped {
-            guard let bundle, !bundle.isEmpty else { return .disabled }
-            if rule == .inherit && bundle != NativeApp.codex.rawValue { return .disabled }
-            if rule == .antigravity && bundle != NativeApp.antigravity.rawValue { return .disabled }
-        }
-        if rule == .disabled { return .disabled }
-        if !systemOnly && rule == .antigravity && bundle == NativeApp.antigravity.rawValue { return .antigravity }
-        return !systemOnly && rule != .system && bundle == NativeApp.codex.rawValue ? .codex : .system
-    }
-}
-
-struct PressFilter {
-    private var down: Double?
-    private var last = -1.0
-    mutating func accept(pressed: Bool, at now: Double) -> Bool {
-        if pressed {
-            if down == nil { down = now }
-            return false
-        }
-        defer { down = nil }
-        guard let start = down, (0..<0.8).contains(now - start), now - last >= 0.35 else { return false }
-        last = now
-        return true
-    }
-}
-
 enum Submit {
     static let labels: Set<String> = [
         "Finish dictation and submit", "Finish dictation and send",
@@ -379,12 +218,13 @@ enum MenuGesture {
 }
 
 enum PanelState: Equatable {
-    case off, waiting, blocked, testing(Int), ready, recording(Bool), requested, check, unconfirmed, excluded
+    case off, waiting, multiple, blocked, testing(Int), ready, recording(Bool), requested, check, unconfirmed, excluded
 
     var display: (title: String, hint: String, icon: String) {
         switch self {
         case .excluded: return (tr("此应用未启用", "Off for this app"), tr("点按修改应用设置", "Edit app setting"), "hand.raised.fill")
         case .off: return (tr("快捷听写", "Dictation"), tr("点按切换听写", "Toggle dictation"), "power")
+        case .multiple: return (tr("接收器过多", "Multiple receivers"), tr("只保留一个同型号设备", "Keep one connected"), "xmark")
         case .waiting: return (tr("无接收器", "No receiver"), tr("点按结束测试", "End test"), "arrow.clockwise")
         case .blocked: return (tr("需要检查", "Check access"), tr("点按授权或重试", "Click to grant or retry"), "lock.open")
         case .testing(let count): return (tr("按键测试 · \(count)", "Test · \(count)"), tr("点按结束测试", "Click to end test"), "checkmark")
@@ -405,7 +245,10 @@ struct FnPair {
     private var released: Double?
     private var count: UInt32 = 0
 
-    mutating func observe(fn: Bool, pressed: Bool, modified: Bool, time: Double, keys: UInt32) -> Bool {
+    mutating func observe(fn: Bool, pressed: Bool, modified: Bool, time: Double, keys: UInt32,
+                          receivedAt: Double? = nil) -> Bool {
+        // Ignore queued gestures after a stall, and abort any partial pair.
+        if let now = receivedAt, !(0..<1).contains(now - time) { self = FnPair(); return false }
         guard fn && !modified else { self = FnPair(); return false }
         if pressed {
             if down != nil || count != keys { released = nil }
@@ -529,6 +372,23 @@ struct InputCounts: Equatable {
     }
 }
 
+/// Last common decision for direct Queue/Steer and targeted key events.
+/// No fallback path when a key pair could not be constructed.
+struct SubmissionCheck {
+    let visible: ComposerAction
+    let intent: ComposerAction
+    let count: Int
+    let input: InputCounts
+
+    func permits(action: ComposerAction, mode: BusyMode, sameControl: Bool, characters: Int?,
+                 sameEditor: Bool, permitted: Bool, modifiersClear: Bool, current: InputCounts,
+                 timely: Bool) -> Bool {
+        permitted && timely && sameEditor && sameControl && modifiersClear &&
+            visible == action && action.intent(mode) == intent &&
+            count > 1 && characters == count && current == input
+    }
+}
+
 enum ComposerWindow {
     static func allows(role: String?, subrole: String?, modal: Bool?, hasSheet: Bool) -> Bool {
         guard role == "AXWindow", modal != true, !hasSheet else { return false }
@@ -634,38 +494,6 @@ enum ConversationCommand {
         guard commands.count == enabled.count, indices.count == 1, let index = indices.first,
               enabled[index] else { return nil }
         return index
-    }
-}
-
-// A receiver preset describes an exact USB consumer profile. Imported app rules
-// cannot add devices, broaden HID matching, or authorize keyboard interfaces.
-struct ReceiverProfile: Equatable {
-    let id: String
-    let title: String
-    let vendor: Int
-    let product: Int
-    let page: Int
-    let collection: Int
-    let usage: Int
-    private init(id: String, title: String, vendor: Int, product: Int, page: Int, collection: Int, usage: Int) {
-        self.id = id
-        self.title = title
-        self.vendor = vendor
-        self.product = product
-        self.page = page
-        self.collection = collection
-        self.usage = usage
-    }
-    static let mini = Self(id: "dji-4011", title: "DJI Mic Mini 2", vendor: 0x2ca3, product: 0x4011,
-                           page: 0x0c, collection: 1, usage: 0xe9)
-    static let experimental = Self(id: "dji-4008", title: tr("DJI 4008（实验）", "DJI 4008 (beta)"),
-                                   vendor: 0x2ca3, product: 0x4008, page: 0x0c, collection: 1, usage: 0xe9)
-    static let supported = [mini, experimental]
-    static func configured(_ defaults: UserDefaults) -> Self? {
-        guard let id = defaults.string(forKey: "receiverProfile") else {
-            return defaults.bool(forKey: "legacy") ? experimental : mini
-        }
-        return supported.first { $0.id == id }
     }
 }
 

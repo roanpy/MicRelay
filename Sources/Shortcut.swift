@@ -36,19 +36,62 @@ struct Shortcut: Equatable {
         (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "") + (Self.keys[code] ?? "")
     }
 
-    var reserved: Bool {
-        if code == 2 && flags == [.command, .shift] { return true }
-        if code == 12 && flags == [.command, .control] { return true }
-        if code == 12 && flags == [.command, .shift] { return true }
-        if code == 49 && flags == [.command, .option] { return true }
-        let prefs = UserDefaults.standard.persistentDomain(forName: "com.apple.symbolichotkeys")
-        let keys = prefs?["AppleSymbolicHotKeys"] as? [String: Any] ?? [:]
-        return keys.values.contains { entry in
-            guard let item = entry as? [String: Any], item["enabled"] as? Bool == true,
-                  let value = item["value"] as? [String: Any], value["type"] as? String == "standard",
-                  let params = value["parameters"] as? [Int], params.count >= 3 else { return false }
-            return params[1] == Int(code) && params[2] & Int(Self.modifiers.rawValue) == Int(flags.rawValue)
+    @MainActor var reserved: Bool { conflict(in: .current) != nil }
+
+    enum Conflict: Equatable {
+        case system, codexVoice, codexCustom, reserved, registration
+
+        var message: String {
+            switch self {
+            case .system: return tr("macOS 已占用", "Used by macOS")
+            case .codexVoice: return tr("Codex 听写键", "Codex dictation")
+            case .codexCustom: return tr("Codex 已绑定", "Bound in Codex")
+            case .reserved: return tr("系统保留组合", "Reserved shortcut")
+            case .registration: return tr("注册失败，请换键", "Cannot register")
+            }
         }
+    }
+
+    func conflict(in system: SystemShortcuts) -> Conflict? {
+        if code == 2 && flags == [.command, .shift] { return .codexVoice }
+        if code == 12 && (flags == [.command, .control] || flags == [.command, .shift]) { return .reserved }
+        if code == 49 && flags == [.command, .option] { return .reserved }
+        return system.contains(code, flags) ? .system : nil
+    }
+
+    // Exact single chords only. Do not execute or display command strings.
+    func matchesCodexKey(_ text: String) -> Bool {
+        let pieces = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "⌘", with: "cmd+").replacingOccurrences(of: "⇧", with: "shift+")
+            .replacingOccurrences(of: "⌥", with: "alt+").replacingOccurrences(of: "⌃", with: "ctrl+")
+            .components(separatedBy: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        var mods: NSEvent.ModifierFlags = []
+        for part in pieces.dropLast() {
+            switch part {
+            case "cmd", "command", "meta", "mod", "cmdorctrl": mods.insert(.command)
+            case "option", "alt", "opt": mods.insert(.option)
+            case "ctrl", "control": mods.insert(.control)
+            case "shift": mods.insert(.shift)
+            default: return false
+            }
+        }
+        guard mods == flags, let last = pieces.last else { return false }
+        return code == 49 ? ["space", "spacebar", "␣"].contains(last) : last == Self.keys[code]?.lowercased()
+    }
+
+    enum BindingMatch { case clear, conflict, unknown }
+    func codexMatch(read: ((_ check: (Data) -> Bool) -> Bool) = CodexBinding.checkFile) -> BindingMatch {
+        var hit = false
+        let readable = read { data in
+            guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return false }
+            for row in rows {
+                guard let key = row["key"] as? String, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let command = row["command"] as? String, !command.isEmpty else { return false }
+                if matchesCodexKey(key) { hit = true }
+            }
+            return true
+        }
+        return hit ? .conflict : readable ? .clear : .unknown
     }
 
     var carbonFlags: UInt32 {
@@ -70,8 +113,8 @@ final class GlobalShortcut {
     private(set) var current: Shortcut?
     var action: (() -> Void)?
 
-    func replace(_ key: Shortcut) -> Bool {
-        guard !key.reserved else { return false }
+    func replace(_ key: Shortcut, system: SystemShortcuts? = nil) -> Bool {
+        guard key.conflict(in: system ?? .current) == nil else { return false }
         if key == current { return true }
         if handler == nil {
             var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
@@ -152,10 +195,18 @@ extension Controller {
         if let saved = appShortcuts[id] { return Shortcut(values: saved) }
         return Shortcut(defaults)
     }
-    func setShortcut(_ key: Shortcut?, for id: String? = nil) -> Bool {
-        if let id, !Route.configurable(id) || (key != nil && route(for: id) == .disabled) { return false }
+    /// Report the actual rejected check. Never unregister the old shortcut
+    /// or mutate preferences until the new one has been accepted.
+    @discardableResult
+    func setShortcut(_ key: Shortcut?, for id: String? = nil) -> Shortcut.Conflict? {
+        if let id, !Route.configurable(id) || (key != nil && route(for: id) == .disabled) { return .registration }
         if let key {
-            guard active, !testing, !suspended, shortcut.replace(key) else { return false }
+            let system = SystemShortcuts.current
+            if let issue = key.conflict(in: system) { return issue }
+            let codex = NativeApp.codex.rawValue
+            let applies = id == codex || (id == nil && appShortcuts[codex] == nil)
+            if applies && key.codexMatch() == .conflict { return .codexCustom }
+            guard active, !testing, !suspended, shortcut.replace(key, system: system) else { return .registration }
         }
         if let id {
             var keys = appShortcuts
@@ -166,6 +217,6 @@ extension Controller {
         }
         syncKeyboard()
         reset()
-        return true
+        return nil
     }
 }

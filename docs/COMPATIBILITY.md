@@ -1,8 +1,69 @@
 # MicRelay · 兼容性与验收 / Compatibility and verification
 
+## Build 45
+
+| 测试 / Test | Apple Silicon | x86_64 via Rosetta |
+| --- | --- | --- |
+| 策略逻辑 / Policy | 3,787 | 3,787 |
+| 菜单、浮窗、设置 / AppKit smoke | 中文 + English | 中文 + English |
+| 隔离辅助功能控件 / AX controls | 39/39 | 39/39 |
+| 跨进程模拟 / Synthetic flows | 62/62 | 62/62 |
+
+本次隔离窗口可用，复测了前两版因锁屏未能完成的跨进程流程。新增检查覆盖 10 个应用图标规格、透明边距和 12 帧模板尺寸。发布脚本验证双架构、临时签名、映像挂载、包内应用与安装说明及 SHA-256。没有对真实对话发键或提交。真实按键、系统授权拖放、实体 Intel Mac 和目标应用升级后的行为仍需验证。
+
+The isolated fixture was available for this build. Icon checks cover ten renditions and twelve template frames. Synthetic flows do not establish actual delivery. Physical devices, permission drag and drop and a physical Intel Mac remain unverified.
+
+## Build 44
+
+本地候选，运行版未替换。Apple Silicon 与 Rosetta x86_64 分别运行策略测试和中英文 AppKit 测试。新增覆盖包括系统快捷键启用与禁用、Codex 自定义组合、错误配置、授权页按钮对齐、菜单栏动态与静态切换、更新版本筛选、非本仓库地址和不完整发布。测试只使用隔离偏好，不试发消息。
+
+使用独立测试应用验证重启交接三次，确认不同进程启动后请求返回权限页。在线检查实连 GitHub，Build 37 对应可更新至 38，Build 44 当时没有更新的公开 Beta。独立更新窗口出现下载按钮。未覆盖真实安装、系统授权拖放或用户设备重启。
+
+锁屏时两个架构的跨进程测试均未读取到隔离控件，流程停在首个模拟窗口。解锁后沿用下方 Build 43 的命令复测。Fn 和 DJI 的真实启停、发送和插队须另行验证。
+
+Local candidate only. Isolated relaunch and live release lookup were exercised separately. Cross-process tests could not read the fixture while locked. Real permission changes, installation, hardware and delivery remain unverified.
+
+## Build 43
+
+**本地候选 / Local candidate · macOS 27.3.1**
+
+| 验证 / Verification | Apple Silicon arm64 | x86_64 via Rosetta |
+| --- | --- | --- |
+| 逻辑 / Policy | 3,787 passed | 3,787 passed |
+| 设置、菜单与浮窗 / UI smoke tests | 中文 + English | 中文 + English |
+| 跨进程辅助功能控件 / AX controls | 0/39，待复测 | 0/39，待复测 |
+| 隔离模拟 / Synthetic flows | 首个窗口不可用 | 首个窗口不可用 |
+
+本轮锁屏时读不到隔离窗口，Build 42 的 arm64 对照也未能读取。Build 43 新增的提交前策略检查已独立通过。跨进程流程没有通过验收，不能用旧版成绩代替。解锁后依次运行下列命令。每种架构应读到 39 个控件并完成 62 条流程。新增用例覆盖普通发送、排队与两条插队路径在执行前失去许可或出现键鼠输入的情况。
+
+The isolated child window was unavailable while the screen was locked, including the Build 42 arm64 comparison. Run the suites sequentially in an unlocked session. Expect 39 AX controls and 62 synthetic flows per architecture. Real Fn, DJI, Codex delivery, physical Intel and macOS 14 remain unverified.
+
+```sh
+./Tools/test-accessibility.sh arm64
+./Tools/test-flow.sh arm64 synthetic
+./Tools/test-accessibility.sh x86_64
+./Tools/test-flow.sh x86_64 synthetic
+```
+
+## Build 42
+
+**0.9.9 Beta · 本地候选 / Local candidate**　macOS 27.3.1
+
+| 验证 / Verification | Apple Silicon arm64 | x86_64 via Rosetta |
+| --- | --- | --- |
+| 逻辑 / Policy | 3,733 passed | 3,733 passed |
+| 设置、菜单 / Settings and menu | 中文 + English | 中文 + English |
+| 隔离辅助功能控件 / Isolated AX controls | 39 passed | 39 passed |
+| 独立进程模拟 / Synthetic flows | 57 passed | 57 passed |
+
+- 两种架构分别串行跑模拟流程。新增的仅菜单用例验证能启动一次，缺少菜单项时零动作。模拟不发真实键盘事件。规则测试覆盖两种格式、重复项、越权字段、容量限制、旧规则冲突和发送隔离。
+- 接收器测试使用合成事件，包含长按、延迟、乱序、断开和多个匹配接口。没有打开实物接收器。新增接收器仍需单独核实。打包工具验证双架构、临时签名、镜像、只读挂载内容和 SHA-256。
+- 尚待实测真实 Fn、DJI、Codex 回执、规则文件选择器、热插拔和系统授权。实体 Intel 与 macOS 14 未复测。既有草稿保护和忙时操作的真人结果见 Build 37，仅作历史参考。
+- The synthetic suite exercised both the explicit Edit command and the missing-command refusal. USB inputs were simulated. Real Fn and DJI, delivery, permission changes, file dialogs, hot plugging, physical Intel and macOS 14 remain unverified for this candidate. The universal image is ad hoc signed and has no Apple notarization.
+
 ## Build 38
 
-**0.9.9 Beta · 当前构建 / Current build**
+**0.9.9 Beta · 公开基线 / Public baseline**
 
 | 验证 / Verification | Apple Silicon arm64 | x86_64 via Rosetta |
 | --- | --- | --- |
