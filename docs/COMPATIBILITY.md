@@ -1,5 +1,45 @@
 # MicRelay · 兼容性与验收 / Compatibility and verification
 
+## Build 54
+
+Apple Silicon 本地验证通过 3,830 项策略检查、中英文界面冒烟测试、39 个隔离控件和 76 个模拟跨进程场景。新增手动模式失焦用例，恢复后仅停止一次，未触发提交。未验证真实设备、实际发送或 Intel 运行效果。
+
+Local Apple Silicon checks passed for 3,830 policy assertions, Chinese and English UI smoke tests, 39 isolated controls and 76 synthetic cross-process scenarios. The manual focus recovery case stopped once without submitting. Physical triggers, live delivery and Intel execution remain unverified for this build.
+
+## Build 52 / 53
+
+本地候选版，临时签名，未经 Apple 公证。Build 52 调整焦点与提交反馈，Build 53 继承这些改动并优化设置。见[操作说明](WORKFLOWS.md#build-53)。
+
+| 测试 / Test | Apple Silicon | x86_64 via Rosetta |
+| --- | --- | --- |
+| 策略检查与中英文界面 / Policy and bilingual smoke | 52、53 各 3,830 + UI | 53 通过 3,830 + UI |
+| 隔离辅助功能控件 / AX controls | 39/39 | 39/39 |
+| 两版共用的跨进程逻辑，最后串行复测 / Shared synthetic flows, final sequential run | 75/75 | 73/75 |
+
+- 首轮 arm64 模拟窗口在草稿和未清空用例失焦。将非激活测试面板设为不随应用失活隐藏后，一轮 arm64 为 74/75，Rosetta 为 67/75。最后一轮结果见表。Rosetta 的 steer 未取得模拟输入框，alternateNoReceipt 只请求插队一次，但未判定文字仍在。与 recordingGap、alternateReplaced 一起定向复测三轮，12/12 通过。保留整轮失败，不能据此判定长期稳定。未放宽发送保护或测试断言。
+- 模拟 100 条规则，每页预热后刷新 31 次，常用页中位耗时从 5.013 ms 降至 0.154 ms。不同页面变化不同。这只衡量同次访问的重复刷新，不代表冷启动或实际听写延迟。
+- 两版均已验证双架构 DMG、签名及校验文件。未安装，尚未验证真实按键、发送、物理休眠、USB 拔插及 Intel 真机。
+
+Both candidates are ad hoc signed and not notarized. The shared flow suite passed on Apple Silicon in the final run. Rosetta missed one fixture and one retained-text warning. Three targeted runs of four cases passed, but the full Rosetta suite remains intermittent. Warm General page refresh times exclude launch and dictation. Neither candidate has undergone live device or delivery tests.
+
+## Build 51
+
+本地候选版，临时签名，未经 Apple 公证。参见[操作和复测步骤](WORKFLOWS.md#build-51)。
+
+| 验证项目 / Test | Apple Silicon | x86_64 via Rosetta |
+| --- | --- | --- |
+| 策略检查 / Policy | 3,827 | 3,827 |
+| AppKit 设置、限流与唤醒模拟 / Settings, rate limit and wake simulation | 中文 + English | 中文 + English |
+| 隔离辅助功能控件 / Isolated AX controls | 39/39 | 39/39 |
+| 最终串行跨进程测试 / Final sequential synthetic flows | 73/73 | 73/73 |
+
+- 每种语言模拟 1,000 轮系统休眠与会话暂停重叠，检查重复唤醒通知和输入监听生命周期。新增确认后接收器断开、确认后会话取消两种隔离流程，发送动作均为零。
+- 早期的并行和串行测试都曾丢失模拟窗口焦点，涉及 alternateToolbar、alternateAttachment 和 disconnectConfirmed。调整测试进程的资源释放和失败汇总后，两种架构各完整通过一轮。没有放宽超时、断言或重试发送。失焦根因未确认，不能据此保证长期稳定。
+- 限流模拟中连续三次检查只产生一次请求，到期不会主动重试。公开接口恢复后，用候选版的更新代码模拟 Build 49 检查并下载 Build 50，与公开存档一致。Build 51 未提示降级。
+- 未替换运行中的 Build 50。本轮没有在候选版进行真人按键、真实发送、物理拔插、系统睡眠或实体 Intel Mac 验收。
+
+**Local candidate, ad hoc signed and not notarized.** Simulations covered 1,000 overlapping pause and resume cycles per language. Neither a receiver disconnect nor a session cancellation after confirmation generated a send. Earlier parallel and sequential runs lost fixture focus intermittently. Both architectures passed a complete sequential run after per-case resource cleanup and failure reporting changes. The root cause remains open. The public update feed and verified download were exercised after a simulated cooldown test. Physical triggers, message delivery, USB removal, sleep and Intel hardware still require live verification on this build.
+
 ## Build 50
 
 0.9.9 Beta，临时签名，未经 Apple 公证。详见[听写收音设置](WORKFLOWS.md#build-50)。

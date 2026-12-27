@@ -51,6 +51,10 @@ for age in [0.2, 0.8, 2.9] {
     check(gate.sample(age: 3.0, intact: true, empty: false, actionable: true) == .uncertain)
     check(gate.sample(age: age, intact: false, empty: false, actionable: true) == .uncertain)
 }
+var replaced = RestoreGate()
+check(replaced.sample(age: 0.1, intact: true, empty: true) == .waiting)
+check(replaced.sample(age: 1, intact: true, empty: false, actionable: true) == .waiting)
+check(replaced.sample(age: 3, intact: true, empty: false, actionable: true) == .uncertain)
 var restored = RestoreGate()
 check(restored.sample(age:0.01,intact:true,empty:true) == .waiting)
 check(restored.sample(age:0.2,intact:true,empty:false) == .waiting)

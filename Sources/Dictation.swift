@@ -37,12 +37,17 @@ final class Dictation {
         self.observeChanges = observeChanges
     }
 
+    private enum FocusGap {
+        case available, waiting(until: TimeInterval), consumed
+    }
+
     private struct Session {
         let app: NativeApp
         let focus: Focus
         let start: Double
         var reason: ManualReason?
         var confirmed = false
+        var gap = FocusGap.available
         let input: InputCounts
         var viaButton = false
     }
@@ -77,6 +82,7 @@ final class Dictation {
     private struct Receipt {
         let focus: Focus
         let intent: ComposerAction
+        let submittedCount: Int
         let input: InputCounts
         let started: Double
         var gate = RestoreGate()
@@ -126,7 +132,7 @@ final class Dictation {
         var evidence = (empty: false, actionable: false)
         if let current = Focus.current() {
             if current == focus {
-                evidence = focus.receiptState(auto: auto)
+                evidence = focus.receiptState(auto: auto, submittedCount: submitted.submittedCount)
                 if !focus.sameCodex { evidence = (false, false) }
             } else if !focus.ancestorFocused(current) &&
                         !(submitted.intent == .steer && current.pid == focus.pid &&
@@ -150,20 +156,38 @@ final class Dictation {
     var observing: Bool { observed != nil || stopping }
     enum TrackingFocus { case matched, waiting, lost }
 
-    // Only the start observer may wait through a missing AX value. A gap revokes
+    // Only the passive session watcher may wait through a missing AX value. A gap revokes
     // auto-send permanently for this session. No takeover, refocus or key retry.
     func trackingFocus(allowStartupGap: Bool = false) -> TrackingFocus {
         guard let observed, let front = VoiceTarget.front,
               front.processIdentifier == observed.focus.pid,
               front.bundleIdentifier == observed.app.rawValue else { return .lost }
+        let now = ProcessInfo.processInfo.systemUptime
+        if case let .waiting(deadline) = observed.gap, now >= deadline { return .lost }
         var sameWindow = false
         if let current = Focus.current(onMissing: { sameWindow = CFEqual($0, observed.focus.window) }) {
+            if case let .waiting(deadline) = observed.gap {
+                guard observed.focus == current, observed.focus.plainWindow,
+                      observed.input == Self.input,
+                      ProcessInfo.processInfo.systemUptime < deadline else { return .lost }
+                self.observed?.gap = .consumed
+                return .matched
+            }
             let same = observed.focus == current || (observed.app == .codex && observed.focus.ancestorFocused(current))
             return same ? .matched : .lost
         }
-        guard allowStartupGap, sameWindow, !observed.confirmed, observed.app == .codex,
-              ProcessInfo.processInfo.systemUptime - observed.start < 1.5,
+        guard allowStartupGap, sameWindow, observed.app == .codex,
               AXIsProcessTrusted(), observed.focus.plainWindow, observed.input == Self.input else { return .lost }
+        if observed.confirmed {
+            // One missed 650 ms poll may recover only the ability to stop.
+            // The next poll must find the original editor. Never extend the window.
+            guard case .available = observed.gap,
+                  observed.reason == nil || observed.reason == .disabled else { return .lost }
+            self.observed?.gap = .waiting(until: now + 1.0)
+        } else {
+            guard now - observed.start < 1.5 else { return .lost }
+            self.observed?.gap = .consumed
+        }
         if observed.reason == nil { self.observed?.reason = .recovered }
         return .waiting
     }
@@ -386,8 +410,9 @@ final class Dictation {
             let events = usesKey ? DictationKey.sendEvents(steering: alternate) : nil
             let check = SubmissionCheck(visible: confirmed.kind, intent: intent, count: count,
                                         input: InputCounts(keys: task.keys, clicks: task.clicks))
-            // finishedAction also verifies stopped state and uniqueness.
-            guard !usesKey || events != nil, canDispatch(), let final = focus.finishedAction(),
+            // Resolve the unique stopped action before sampling the live device.
+            // Check the original editor and event counters after device/shortcut reads.
+            guard !usesKey || events != nil, let final = focus.finishedAction(), canDispatch(),
                   check.permits(action: final.kind, mode: mode, sameControl: CFEqual(final.button, confirmed.button),
                                 characters: focus.characterCount, sameEditor: focus.sameCodex,
                                 permitted: AXIsProcessTrusted(), modifiersClear: modifiersClear(),
@@ -400,7 +425,7 @@ final class Dictation {
             } else if AXUIElementPerformAction(final.button,kAXPressAction as CFString) != .success {
                 return .feedback(.uncertain)
             }
-            receipt = Receipt(focus: focus, intent: intent, input: InputCounts(keys: task.keys, clicks: task.clicks),
+            receipt = Receipt(focus: focus, intent: intent, submittedCount: count, input: InputCounts(keys: task.keys, clicks: task.clicks),
                               started: ProcessInfo.processInfo.systemUptime)
             return nil
         case .cancel, .wait:

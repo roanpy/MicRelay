@@ -34,9 +34,10 @@ final class InstanceLease {
 struct Suspension {
     enum Reason { case system, session }
     private var reasons = Set<Reason>()
-    mutating func pause(_ reason: Reason) { reasons.insert(reason) }
+    @discardableResult
+    mutating func pause(_ reason: Reason) -> Bool { reasons.insert(reason).inserted }
     mutating func resume(_ reason: Reason) -> Bool {
-        reasons.remove(reason)
-        return reasons.isEmpty
+        // A duplicate wake must not postpone a recovery already scheduled.
+        reasons.remove(reason) != nil && reasons.isEmpty
     }
 }

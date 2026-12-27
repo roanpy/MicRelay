@@ -210,14 +210,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             self?.record(event, source: .receiver)
         }
-        inputChanges.start { [weak self] in
-            if let self, self.voice.observing, let input = self.sessionInput, input != InputDevice.currentID {
-                self.disarmForDeviceChange()
-            }
-            self?.updateInputHint()
-            self?.preferences?.refreshInputDevice()
-            self?.refreshPanel()
-        }
+        startInputWatch()
         menu.delegate = self
         item.button?.target = self
         item.button?.action = #selector(statusClick)
@@ -236,7 +229,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncPanel()
         if !defaults.bool(forKey: "introduced") {
             defaults.set(true, forKey: "introduced")
-            openMenu()
+            // Show one actionable next step without opening a permission prompt.
+            panelSettings()
         }
         return true
     }
@@ -292,10 +286,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func sessionResumed() { resumeAfter(.session) }
 
     private func pauseFor(_ reason: Suspension.Reason) {
-        suspension.pause(reason)
+        guard suspension.pause(reason) else { return }
         stopPermissionWatch()
         dismissGrantHelper()
         wakeTask?.cancel()
+        wakeTask = nil
         suspended = true
         configure()
     }
@@ -305,6 +300,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeTask?.cancel()
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.suspended else { return }
+            self.wakeTask = nil
             self.suspended = false
             self.configure()
         }
@@ -509,6 +505,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button?.title = testing ? " \(taps)" : (countdown ?? "")
     }
 
+    private func startInputWatch() {
+        inputChanges.start { [weak self] in
+            if let self, self.voice.observing, let input = self.sessionInput, input != InputDevice.currentID {
+                self.disarmForDeviceChange()
+            }
+            self?.updateInputHint()
+            self?.preferences?.refreshInputDevice()
+            self?.refreshPanel()
+        }
+    }
+
     private func disarmForDeviceChange() {
         guard voice.disarmForDeviceChange() else { return }
         sessionInput = nil
@@ -545,7 +552,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Re-evaluate live authorization at dispatch, never from a cached UI label.
     func canSubmitNow(mode: BusyMode, delivery timing: Delivery) -> Bool {
-        guard let source = sessionTrigger, let sessionInput, sessionInput == InputDevice.currentID, active, !suspended, !testing, !trial,
+        guard let source = sessionTrigger, inputChanges.matches(sessionInput, current: InputDevice.currentID), active, !suspended, !testing, !trial,
               !menuOpen, !settingsBusy, codexCanSubmit, auto, mode == busyMode, timing == delivery,
               fixedID == nil || fixedID == NativeApp.codex.rawValue,
               !needsLock || windowLock?.matches(Focus.current()) == true else { return false }
@@ -617,7 +624,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return
                 }
                 let tracking = self.settingsBusy ? .lost : self.voice.trackingFocus(allowStartupGap: true)
-                if tracking == .waiting { return }
+                if tracking == .waiting {
+                    if case .recording(true) = self.transient {
+                        self.transient = .recording(false)
+                        self.refreshPanel()
+                    }
+                    return
+                }
                 guard tracking == .matched else {
                     self.record(.interrupted, source: self.sessionTrigger)
                     self.reset()
@@ -814,7 +827,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stopPhase = nil
         feedback?.invalidate()
         sessionWatch?.invalidate()
-        if !voice.observing { sessionInput = InputDevice.currentID }
+        if !voice.observing {
+            startInputWatch() // Idempotent. Retry a failed Core Audio registration on a new start only.
+            sessionInput = InputDevice.currentID
+        }
         beginTrigger(source, app: app, recalled: recalled, expected: expected, profile: profile) { [weak self] result in
             self?.completeTrigger(result, source: source)
         }
@@ -829,7 +845,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         show(result.message)
         if case .system(let action) = result { record(.system(action), source: source) }
         if !result.accepted { record(.rejected, source: source) }
-        if voice.observing && (sessionInput == nil || sessionInput != InputDevice.currentID) {
+        if voice.observing && !inputChanges.matches(sessionInput, current: InputDevice.currentID) {
             disarmForDeviceChange()
         }
         if voice.stopping { record(.stopping, source: source); watchStop(); return }

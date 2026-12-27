@@ -186,14 +186,14 @@ struct Focus: Equatable {
 
     /// This observation can never authorize a send. A busy composer can
     /// replace Send with a disabled Queue or Steer after consuming the draft.
-    func receiptState(auto: Bool) -> (empty: Bool, actionable: Bool) {
+    func receiptState(auto: Bool, submittedCount: Int) -> (empty: Bool, actionable: Bool) {
         guard acceptsDictation, let count = characterCount, count >= 0 else { return (false, false) }
         let buttons = composerButtons
         var labels = buttons.map(Self.label)
         if let kind = ComposerAction.unique(labels),
            let index = labels.firstIndex(where: { ComposerAction($0) == kind }) {
             let enabled = attr(buttons[index], kAXEnabledAttribute) as? Bool
-            if count > 1 { return (false, enabled == true && characterCount == count) }
+            if count > 1 { return (false, count == submittedCount && enabled == true && characterCount == count) }
             guard enabled == false else { return (false, false) }
             labels.remove(at: index)
         }

@@ -1,5 +1,45 @@
 # MicRelay 跨应用操作与验收计划
 
+## Build 54
+
+**仅停止也能恢复**　关闭自动发送或使用「仅测试启停」时，已确认的 Codex 录音也允许一次短暂的焦点缺失。下一次采样须在一秒内找回同一窗口的原输入框，期间不能有新的键盘或鼠标输入。恢复后只允许停止，文字留给你检查。启动时已出现焦点缺失的会话不会再获得一次宽限。若切换窗口、超时或再次失焦，请在原对话检查波形，必要时手动停止。
+
+**Stop-only recovery** also applies when automatic sending is off or start/stop testing is active. During confirmed Codex recording, the next sample must find the original editor in the same window within one second, without intervening keyboard or mouse input. Recovery only permits stopping. A missing focus value at startup consumes this allowance. If the window changes, time expires or focus drops again, check the original conversation and stop manually if needed.
+
+## Build 53
+
+**首次打开**　新用户直接进入「常用」。先允许辅助功能，再选应用和触发方式。若已有可用的双击 Fn、快捷键或悬浮按钮，可以先点「测试听写」。只有使用 DJI 按键才需要输入监控。试用时在空输入框触发两次，确认停止后文字留在原处。结束测试或退出应用会恢复原发送设置。已完成引导的用户沿用偏好。
+
+**设置刷新**　一次重绘共享当前应用的规则读取结果。权限和登录状态标签最多复用一秒。重新进入页面、窗口恢复焦点或点「重新检查」会重新读取。启动和提交仍检查实时状态，不使用显示缓存。
+
+**First launch** opens General for new users. Grant Accessibility, select an app and test with double Fn, an available shortcut or the floating button. Only the DJI button requires Input Monitoring. Test mode leaves the text for review. Ending the test or quitting restores the saved send policy.
+
+**Settings refresh** reuses rule data within one render. Permission and login labels can reuse a snapshot for up to one second. Returning to the page, refocusing Settings or choosing Recheck invalidates it. Action and submission guards still use live checks.
+
+## Build 52
+
+**短暂失焦**　Codex 录音已确认且允许自动提交时，如系统明确报告同窗口缺失焦点值，观察器允许等待下一次采样，最多一秒。只接受原编辑器，取消本轮自动提交。切换到另一输入框、窗口或应用，超时，或发生其他输入时，检查原应用中的波形并手动处理。不会自动切回窗口或重发按键。
+
+**发送反馈**　提交后只观察原编辑器。清空后再次出现文字，或可提交的文字长度与原提交不同，都不能证明原文字仍在。界面仅报告请求状态，请核对当前对话。不会重试。等长文字仅凭长度无法区分。
+
+**Transient focus loss** during confirmed Codex dictation can pause observation for one sample (up to one second) if the same window explicitly reports a missing focus value. Only the original editor may recover stop control. This cancels automatic submission for that recording. Switching editors or windows still interrupts tracking.
+
+**Submission feedback** uses local evidence only. Seeing an empty editor followed by text, or a different character count, no longer qualifies as a retained draft warning. A matching count cannot establish content identity. Check the conversation before resending. MicRelay never retries.
+
+## Build 51
+
+**更新检查**　遇到 [GitHub 限流](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) 时，检查结果显示可重试的本地时间。可直接打开 GitHub 发布页。在同一次运行内，手动和每周检查共用等待时间，到期不会自行下载或重试。普通访问失败仍显示网络提示。
+
+**收音和发送**　重复唤醒通知不会推迟已安排的恢复。休眠与用户会话暂停重叠时，两者都恢复后再监听。开始听写时若系统默认输入监听未建立，会尝试重新注册一次。仍不可用时只保留手动发送。收到输入切换通知时立即核对设备，确认后发生断连也会取消待提交动作。提交前依次核对唯一可用动作、设备和快捷键状态、原输入框和用户操作。提交后不重试。
+
+**复测**　先在无附件的空输入框测试 Fn 与 DJI 启停。用隔离测试核对断连、取消和已有草稿。仅在允许发送的测试对话验证普通发送与忙时插队。唤醒后先看是否恢复监听，再发起新一轮，旧任务不得续发。硬件断连和系统睡眠需在真机另测。
+
+**Update checks** show a local retry time when GitHub reports a rate limit. Manual and weekly checks share an in-memory cooldown. GitHub Releases remains accessible. Expiry alone never starts a request.
+
+**Recovery and sending** wait for both system and login-session pauses to end. Duplicate wake notifications leave the existing recovery schedule intact. If monitoring the default input fails, the next start attempts registration again. Automatic submission needs an active monitor and the original input. A detected disconnect after confirmation cancels the pending send. The final check resolves the available action before verifying device state, shortcuts, the original editor and user activity.
+
+**Verification** starts with stop-only trials in an empty editor. Use isolated fixtures for disconnects, cancellation and draft protection. Use an approved test conversation for real sends and steering. Verify that wake restores listening without resuming an earlier submission. Simulated events do not establish physical USB or sleep behavior.
+
 ## Build 50
 
 **操作与设备 → 听写收音 / Controls → Input policy**

@@ -7,6 +7,7 @@ enum SetupStep: CaseIterable {
     struct State {
         var active = true, counting = false, trial = false, accessible = true
         var lockExpired = false, appEnabled = true, hasTrigger = true
+        var hasIndependentTrigger = false
         var usesDJI = false, inputAllowed = false, knownReceiver = true
 
         var next: SetupStep {
@@ -17,6 +18,7 @@ enum SetupStep: CaseIterable {
             if lockExpired { return .target }
             if !appEnabled { return .app }
             if !hasTrigger { return .trigger }
+            if hasIndependentTrigger { return .tryDictation }
             if usesDJI && !knownReceiver { return .receiver }
             if usesDJI && !inputAllowed { return .input }
             return .tryDictation
@@ -48,7 +50,7 @@ enum SetupStep: CaseIterable {
         case .trigger: return tr("也可以直接开启悬浮按钮", "Or turn on the floating button.")
         case .input: return tr("仅 DJI 按键需要输入监控", "Only DJI buttons need Input Monitoring.")
         case .receiver: return tr("检查接收器型号，避免接管错误设备", "Check the selected receiver model.")
-        case .tryDictation: return tr("点「测试听写」可暂时关闭发送", "Test dictation pauses sending temporarily.")
+        case .tryDictation: return tr("点入空输入框，触发两次测试启停，不发送", "Start and stop in an empty editor. No send.")
         }
     }
 }

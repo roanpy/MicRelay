@@ -67,6 +67,8 @@ struct BetaUpdate {
     }
 
     static func check(version: String, build: Int) async throws -> Self? {
+        try await UpdateThrottle.shared.allow()
+        try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -78,7 +80,8 @@ struct BetaUpdate {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("MicRelay-UpdateCheck", forHTTPHeaderField: "User-Agent")
         let (bytes, response) = try await session.bytes(for: request)
-        guard response.url == feed, (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.unavailable }
+        guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
+        try await UpdateThrottle.shared.validate(http)
         var data = Data()
         for try await byte in bytes {
             guard data.count < 2_000_000 else { throw Failure.unavailable }
@@ -108,6 +111,12 @@ enum UpdatePrompt {
         case .success(nil):
             alert.messageText = tr("没有更新的测试版", "No newer beta found")
             alert.informativeText = "MicRelay Beta \(build)  ·  roanpy/MicRelay"
+        case .failure(let limit as UpdateThrottle.Limited):
+            let time = DateFormatter.localizedString(from: limit.retryAt, dateStyle: .short, timeStyle: .medium)
+            alert.messageText = tr("GitHub 暂时限制了更新检查", "GitHub update checks are rate limited")
+            alert.informativeText = tr(
+                "请在本地时间 \(time) 后再试，也可以直接打开 GitHub 发布页。",
+                "Try again after \(time) local time, or open GitHub Releases now.")
         case .failure(BetaUpdate.Failure.incomplete):
             alert.messageText = tr("发布文件不完整", "Release files incomplete")
             alert.informativeText = tr("安装包或校验信息缺失，请稍后再试。", "Package or checksum missing. Try again later.")

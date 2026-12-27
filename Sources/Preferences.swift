@@ -588,16 +588,15 @@ final class Preferences: NSPanel, NSWindowDelegate {
         trial.isEnabled = !owner.testing
     }
 
-    private func refreshRuleActions() {
+    private func refreshRuleActions(hasRules: Bool? = nil) {
         bookmarkButton.title = owner.bookmark == nil ? tr("设置链接…", "Set link…") : tr("编辑链接…", "Edit link…")
         bookmarkButton.toolTip = tr("仅用菜单跳转。锁定窗口或固定其他应用时暂停。", "Open from the menu only. Unavailable with a window lock or a different fixed target.")
-        exportButton.isEnabled = owner.ruleStore.entries?.isEmpty == false
+        exportButton.isEnabled = hasRules ?? (owner.ruleStore.entries?.isEmpty == false)
         useSystem.isEnabled = rule.isEnabled
         exportButton.toolTip = tr("仅导出“应用规则”页单独设置的规则，不含默认项。", "Only explicit rules in App rules are exported.")
     }
 
-    private func refreshProfile() {
-        let profile = owner.profile(for: appID)
+    private func refreshProfile(_ profile: AppProfile) {
         let policy = profile.submission
         for view in sendRows { view.isHidden = policy == nil }
         let expanded = policy?.enabled == true
@@ -694,10 +693,11 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private func setupStep(_ access: DisplayAccess, binding: FnBinding) -> SetupStep {
         let id = owner.fixedID ?? originalAppID
         let key = id.map { owner.triggerShortcut(front: $0) != nil } ?? (Shortcut(owner.defaults) != nil)
+        let independent = owner.panelShown || key || (owner.fnEnabled && binding == .free)
         return SetupStep.State(active: owner.active, counting: owner.testing, trial: owner.trial,
             accessible: access.accessibility, lockExpired: owner.needsLock && owner.windowLock?.valid != true,
             appEnabled: id != nil && owner.route(for: id) != .disabled,
-            hasTrigger: owner.panelShown || owner.enabled || key || (owner.fnEnabled && binding == .free),
+            hasTrigger: independent || owner.enabled, hasIndependentTrigger: independent,
             usesDJI: owner.enabled, inputAllowed: owner.enabled && access.input,
             knownReceiver: ReceiverProfile.configured(owner.defaults) != nil).next
     }
@@ -736,11 +736,15 @@ final class Preferences: NSPanel, NSWindowDelegate {
             : config.binding == .free
             ? tr("双击 Fn 控制听写", "Double Fn for dictation")
             : tr("双击 Fn · 系统占用或不可用", "Double Fn · In use or unavailable")
-        let step = setupStep(deviceLabels.read(), binding: config.binding)
+        let labels = deviceLabels.read()
+        let step = setupStep(labels, binding: config.binding)
         displayedStep = step
         nextStep.title = step.title
         let hint = step == .endTrial && owner.auto && owner.codexCanSubmit
-            ? tr("结束测试后恢复 Codex 自动发送", "End test to restore Codex auto-send.") : step.hint
+            ? tr("结束测试后恢复 Codex 自动发送", "End test to restore Codex auto-send.")
+            : step == .tryDictation && owner.enabled && !labels.input
+            ? tr("可先测试其他方式。DJI 需在「权限与检查」授权", "Test without DJI. Enable it in Access & keys.")
+            : step.hint
         nextStep.toolTip = hint
         nextStep.setAccessibilityHelp(hint)
         nextStep.isEnabled = !recordingKey
@@ -789,10 +793,11 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
 
     // Reuse a display report only across redraws in one visit. Permission
-    // labels, explicit rechecks and all execution gates are always live.
+    // labels expire on page entry, reactivation and explicit recheck.
     private var lastReport: (time: TimeInterval, trial: Bool, value: ShortcutReport)?
 
     @objc func refreshChecks() {
+        deviceLabels.invalidate()
         lastReport = nil
         if sidebar.selection == .access { refreshDashboard() }
     }
@@ -805,7 +810,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     }
 
     private func refreshDashboard() {
-        showAccessStatus(DisplayAccess())
+        showAccessStatus(deviceLabels.read())
         let now = ProcessInfo.processInfo.systemUptime
         if let lastReport, lastReport.trial == owner.trial, now - lastReport.time < 1 {
             dashboard.updateChecks(lastReport.value, restartAllowed: owner.canRelaunch)
@@ -848,11 +853,14 @@ final class Preferences: NSPanel, NSWindowDelegate {
         if sidebar.selection == .actions { refreshDevices() }
         route.selectItem(at: owner.scoped ? 2 : (owner.systemOnly ? 1 : 0))
         checkButton.isEnabled = appID != nil && !recordingKey
-        rule.isEnabled = appID != nil && owner.ruleStore.entries != nil
+        // Snapshot just this render. Never reuse for a rule change or dispatch.
+        let entries = owner.ruleStore.entries
+        let selected = appID.map { AppRuleStore.resolve($0, in: entries) } ?? .inherit
+        rule.isEnabled = appID != nil && entries != nil
         application.toolTip = appID
-        removeButton.isEnabled = rule.isEnabled && appID.map { owner.ruleStore.entries?[$0] != nil || owner.appShortcuts[$0] != nil } == true
+        removeButton.isEnabled = rule.isEnabled && appID.map { entries?[$0] != nil || owner.appShortcuts[$0] != nil } == true
         removeButton.toolTip = tr("移除规则和此应用的快捷键，恢复默认方式。", "Remove this app’s rule and shortcut to restore defaults.")
-        let options = rules
+        let options = AppRule.choices(for: appID, systemOnly: owner.systemOnly, saved: selected)
         let titles = options.map { choice -> String in
             if choice == .inherit && owner.scoped, let id = appID {
                 return id == NativeApp.codex.rawValue ? tr("原生听写（默认）", "Native (default)") : tr("停用（默认）", "Off (default)")
@@ -864,12 +872,12 @@ final class Preferences: NSPanel, NSWindowDelegate {
             rule.removeAllItems()
             rule.addItems(withTitles: titles)
         }
-        rule.selectItem(at: options.firstIndex(of: owner.rule(for: appID)) ?? 0)
+        rule.selectItem(at: options.firstIndex(of: selected) ?? 0)
         rule.toolTip = appID == NativeApp.codex.rawValue
             ? tr("仅 Codex 默认原生方式可自动发送。按钮启动模式仍使用 Esc 停止，手动发送。", "Only default native Codex supports auto-send. Button mode uses Esc to stop and keeps the draft.")
             : tr("手动发送。按钮模式需在输入框旁识别到唯一的开始或停止听写按钮。", "Send manually. Button mode requires a unique Start or Stop dictation control beside the editor.")
-        refreshProfile()
-        refreshRuleActions()
+        refreshProfile(AppProfile(id: appID, rule: selected, systemOnly: owner.systemOnly, scoped: owner.scoped, defaults: owner.defaults))
+        refreshRuleActions(hasRules: entries?.isEmpty == false)
         if sidebar.selection == .actions { refreshActions() }
         record.isEnabled = owner.active && !owner.testing
         if sidebar.selection == .apps, let id = appID { refreshAppKey(id) }
@@ -893,7 +901,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         opacity.integerValue = Int((FloatingPanel.opacity(owner.defaults, reduceTransparency: false) * 100).rounded())
         refreshOpacityLabel()
         automatic.state = owner.defaults.bool(forKey: "manualPanel") ? .off : .on
-        let status = SMAppService.mainApp.status
+        let status = deviceLabels.read().loginStatus
         login.state = status == .enabled ? .on : .off
         approve.isHidden = status != .requiresApproval
     }
@@ -1056,7 +1064,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         owner.defaults.set(automatic.state == .off, forKey: "manualPanel")
         owner.updatePanelMode()
     }
-    @objc func changeLogin() { owner.login(); refresh() }
+    @objc func changeLogin() { owner.login(); deviceLabels.invalidate(); refresh() }
     func refreshInputDevice() {
         guard sidebar.selection == .actions else { return }
         microphone.selectItem(at: MicrophoneMode.allCases.firstIndex(of: owner.microphoneMode) ?? 0)

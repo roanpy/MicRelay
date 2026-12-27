@@ -27,6 +27,9 @@ if CommandLine.arguments.contains("--fixture") {
     let panel = NSPanel(contentRect: NSRect(x: 10, y: 80, width: 310, height: 120),
                         styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXStandardWindow"))
+    // These are nonactivating fixtures. A different app becoming active
+    // must not hide the synthetic window from its parent's AX queries.
+    panel.hidesOnDeactivate = false
     panel.alphaValue = 0.02
     panel.ignoresMouseEvents = true
     let group = NSView(frame: panel.contentView!.bounds)
@@ -93,6 +96,7 @@ if CommandLine.arguments.contains("--fixture") {
         }
         func clear() {
             if mode == "no-receipt" || mode == "alternateNoReceipt" { return }
+            if mode == "alternateReplaced" { editor.string = "new"; return }
             if mode == "alternateToolbar" {
                 buttons(["Steer"])
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -166,6 +170,7 @@ if CommandLine.arguments.contains("--fixture") {
     if scenario == "windows" {
         let second = NSPanel(contentRect: NSRect(x: 10, y: 80, width: 310, height: 120),
                              styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        second.hidesOnDeactivate = false
         second.alphaValue = 0.02
         second.ignoresMouseEvents = true
         second.orderFrontRegardless()
@@ -332,9 +337,9 @@ func writeEnter(_ value: String) throws {
         try #"[{"command":"other","key":"Enter"}]"#.write(to: binding, atomically: true, encoding: .utf8)
     }
     fixtureAllowsAlternate = name.hasPrefix("alternate")
-    let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI","menuDJI","deviceRemoved"].contains(name) ? .receiver : .fn
-    let auto = name != "manual"
-    let timing: Delivery = ["confirm","alternateConfirm","returnDuringReview"].contains(name) ? .confirm : name == "ten" ? .ten :
+    let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI","menuDJI","deviceRemoved","disconnectConfirmed","interruptConfirmed"].contains(name) ? .receiver : .fn
+    let auto = name != "manual" && name != "manualGap"
+    let timing: Delivery = ["confirm","alternateConfirm","returnDuringReview","disconnectConfirmed","interruptConfirmed"].contains(name) ? .confirm : name == "ten" ? .ten :
         ["five","mutation","cancel","sameLength","inputReview"].contains(name) ? .five : .immediate
     let wantsSteer = name.hasPrefix("steer") || name == "wrong" || (name.hasPrefix("alternate") && name != "alternateManual")
     let busy: BusyMode = name.hasPrefix("queue") ? .queue : wantsSteer ? .steer : .manual
@@ -359,12 +364,28 @@ func writeEnter(_ value: String) throws {
         active = voice.activeState()
     }
     guard first.accepted, active != nil else {
-        print(name, "start failed", first.message, focus.plainWindow, focus.recordingToolbar, voice.retainsFocus, voice.observing)
+        // Diagnostics are restricted to the synthetic child. Never print field values.
+        let current = Focus.current()
+        print(name, "start failed", first.message, "window", focus.plainWindow,
+              "toolbar", focus.recordingToolbar, "retained", voice.retainsFocus, "observing", voice.observing,
+              "sameWindow", current.map { CFEqual($0.window, focus.window) } ?? false,
+              "sameEditor", current.map { CFEqual($0.editor, focus.editor) } ?? false,
+              "textArea", current?.composerTextArea == true)
         return false
     }
     if name == "startupGap" {
         fixtureMissingFocus = true
         defer { fixtureMissingFocus = false }
+        guard voice.trackingFocus(allowStartupGap: true) == .lost else { return false }
+    }
+    if name == "recordingGap" || name == "manualGap" {
+        fixtureMissingFocus = true
+        defer { fixtureMissingFocus = false }
+        guard voice.trackingFocus(allowStartupGap: true) == .waiting, voice.manualReason == (auto ? .recovered : .disabled) else { return false }
+        fixtureMissingFocus = false
+        guard voice.trackingFocus(allowStartupGap: true) == .matched,
+              voice.activeState() == .recording(false) else { return false }
+        fixtureMissingFocus = true
         guard voice.trackingFocus(allowStartupGap: true) == .lost else { return false }
     }
     if name == "menuFn" || name == "menuDJI" || name == "menuDraft" {
@@ -425,6 +446,15 @@ func writeEnter(_ value: String) throws {
             }
             if name == "alternateConfirm" && review.action != .steer { break }
             if timing == .confirm && !voice.confirmReview(source: trigger) { break }
+            if name == "disconnectConfirmed" {
+                guard voice.disarmForDeviceChange(), !voice.disarmForDeviceChange(),
+                      voice.review == nil, !voice.confirmReview(source: trigger) else { return false }
+            }
+            if name == "interruptConfirmed" {
+                voice.reset()
+                guard !voice.observing, !voice.confirmReview(source: trigger) else { return false }
+                break
+            }
             guard review.delivery == timing else { break }
         }
         if voice.awaitingReceipt && elapsed == 0 {
@@ -444,13 +474,13 @@ func writeEnter(_ value: String) throws {
     let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let expected: StopPhase? = ["send","five","ten","confirm"].contains(name) ? .returned :
-        ["manual","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled","alternateToolbar"].contains(name) ? .steered :
+        ["manual","manualGap","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled","alternateToolbar"].contains(name) ? .steered :
         ["no-receipt","alternateNoReceipt"].contains(name) ? .textRemaining :
-        ["alternateMissing","alternateAfterKey","alternateEnabled","alternateSingle","alternateAttachment"].contains(name) ? .steerRequested : nil
+        ["alternateReplaced","alternateMissing","alternateAfterKey","alternateEnabled","alternateSingle","alternateAttachment"].contains(name) ? .steerRequested : nil
     let events = name.hasPrefix("alternate") && expected != nil ? "1,1,0,0,1" :
         expected == .returned || expected == .sendRequested || name == "no-receipt" ? "1,1,1,0,0" :
         expected == .queued || expected == .steered ? "1,1,0,1,0" : "1,1,0,0,0"
-    if name == "coldStart" || name == "startupGap" {
+    if name == "coldStart" || name == "startupGap" || name == "recordingGap" {
         guard case .preserved(.recovered) = result else { print("cold start failed"); return false }
     }
     if name == "menuFn" || name == "menuDJI" {
@@ -459,7 +489,7 @@ func writeEnter(_ value: String) throws {
     if name == "noObserver" {
         guard case .preserved(.unobservable) = result else { return false }
     }
-    if ["deviceRemoved","inputReview"].contains(name) {
+    if ["deviceRemoved","inputReview","disconnectConfirmed"].contains(name) {
         guard case .preserved(.device) = result else { return false }
     }
     if name == "menuDraft" {
@@ -477,17 +507,24 @@ func writeEnter(_ value: String) throws {
     fflush(stdout)
     return ok
 }
-var cases = ["micUnavailable","micInterrupted","deviceRemoved","inputReview","noObserver","sameLength","menuFn","menuDJI","menuDraft","single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
+var cases = ["disconnectConfirmed","interruptConfirmed","micUnavailable","micInterrupted","deviceRemoved","inputReview","noObserver","sameLength","menuFn","menuDJI","menuDraft","single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
 cases += ["queueLateKey","steerLateClick","queueRevoked","sendRevoked","alternateRevoked"]
-cases += ["coldStart","startupGap","alternateToolbar","focusReady","focusCancel","focusReset","focusInput","systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall","systemMenuStart","systemMenuMissing"]
+cases += ["manualGap","recordingGap","alternateReplaced","coldStart","startupGap","alternateToolbar","focusReady","focusCancel","focusReset","focusInput","systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall","systemMenuStart","systemMenuMissing"]
 cases += ["returnMissing","returnChanged","returnOverride","returnDuringReview"]
 cases += ["alternateDisabled","alternateDelayed","alternateEnabled","alternateMissing","alternateAfterKey","alternateSingle","alternateAttachment","alternateClick","alternateKey","alternateModifier"]
 #endif
 let passed = try MainActor.assumeIsolated {
-    for name in cases { if try !run(name) { return false } }
-    return true
+    // Each scenario creates its own process, AppKit objects and AX handles.
+    // Drain them between cases. Report every failed scenario without retries.
+    var failures: [String] = []
+    for name in cases {
+        let passed = try autoreleasepool { try run(name) }
+        if !passed { failures.append(name) }
+    }
+    if !failures.isEmpty { print("Failed scenarios:", failures.joined(separator: ", ")) }
+    return failures.isEmpty
 }
 if !passed {
     try FileManager.default.removeItem(at: home)

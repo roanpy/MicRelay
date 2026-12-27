@@ -111,12 +111,20 @@ enum InputHint: Equatable {
 @MainActor
 final class InputChanges {
     private var listener: AudioObjectPropertyListenerBlock?
+
+    // A matching snapshot alone cannot rule out an intervening route change.
+    func matches(_ original: UInt32?, current: UInt32?) -> Bool {
+        listener != nil && original != nil && original == current
+    }
+
     private var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
         mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     func start(_ onChange: @escaping @MainActor () -> Void) {
         guard listener == nil else { return }
         let block: AudioObjectPropertyListenerBlock = { _, _ in
-            DispatchQueue.main.async { onChange() }
+            // Registered on .main below. Avoid a second dispatch that lets
+            // a rapid switch back hide a change already delivered to us.
+            MainActor.assumeIsolated { onChange() }
         }
         if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block) == noErr {
             listener = block

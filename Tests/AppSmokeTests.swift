@@ -58,6 +58,7 @@ func runAppSmokeTests() {
     defer { prefs.removePersistentDomain(forName: suite) }
     testRuntimeGuards()
     testReleaseSelection()
+    testUpdateThrottle()
     testUpdateReminder(prefs)
     let first = Controller(defaults: prefs)
     first.configure()
@@ -718,13 +719,70 @@ private func testUpdateReminder(_ defaults: UserDefaults) {
 }
 
 @MainActor
+private func testUpdateThrottle() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func response(_ status: Int, _ headers: [String:String], url: URL = BetaUpdate.feed) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
+    }
+    let limited = runIsolated {
+        let gate = UpdateThrottle()
+        let cases: [(HTTPURLResponse, TimeInterval)] = [
+            (response(403, ["x-ratelimit-remaining":"0", "x-ratelimit-reset":"1800000150"]), 150),
+            (response(429, ["Retry-After":"45"]), 45),
+            (response(429, [:]), 60),
+            (response(403, ["Retry-After":"90", "X-RateLimit-Remaining":"0", "X-RateLimit-Reset":"1800000040"]), 90),
+            (response(403, ["X-RateLimit-Remaining":"0", "X-RateLimit-Reset":"1"]), 60),
+            (response(429, ["Retry-After":"9999999999999999999999"]), 60)
+        ]
+        for (http, wait) in cases {
+            do { try await gate.validate(http, at: now); preconditionFailure("Limit ignored") }
+            catch let limit as UpdateThrottle.Limited { precondition(limit.retryAt == now.addingTimeInterval(wait)) }
+            catch { preconditionFailure("Wrong error type") }
+            do { try await gate.allow(at: now.addingTimeInterval(wait-1)); preconditionFailure("Early request") }
+            catch let limit as UpdateThrottle.Limited { precondition(limit.retryAt == now.addingTimeInterval(wait)) }
+            catch { preconditionFailure("Wrong cooldown") }
+            try! await gate.allow(at: now.addingTimeInterval(wait))
+        }
+        for http in [response(403, [:]), response(503, ["Retry-After":"12"]),
+                     response(429, [:], url: BetaUpdate.releases)] {
+            do { try await gate.validate(http, at: now); preconditionFailure("Unexpected HTTP success") }
+            catch BetaUpdate.Failure.unavailable {}
+            catch { preconditionFailure("Not a GitHub feed limit") }
+        }
+        try! await gate.validate(response(200, ["X-RateLimit-Remaining":"0"]), at: now)
+        try! await gate.allow(at: now)
+        return UpdateThrottle.Limited(retryAt: now)
+    }
+    let prompt = UpdatePrompt.result(.failure(limited), build: 51)
+    precondition(prompt.buttons.count == 2 && prompt.buttons[1].title == UpdatePrompt.github)
+    precondition(prompt.messageText.contains("GitHub"))
+    precondition(prompt.informativeText.contains(DateFormatter.localizedString(from: now, dateStyle: .short, timeStyle: .medium)))
+    print("GitHub quota, retry time, cooldown, expiry and release link passed")
+}
+
+@MainActor
 private func testRuntimeGuards() {
     var pause = Suspension()
-    pause.pause(.session)
-    pause.pause(.system)
+    precondition(!pause.resume(.system))
+    precondition(pause.pause(.session) && !pause.pause(.session))
+    precondition(pause.pause(.system))
     precondition(!pause.resume(.session))
     precondition(!pause.resume(.session))
     precondition(pause.resume(.system))
+    precondition(!pause.resume(.system) && !pause.resume(.session))
+    for _ in 0..<1000 {
+        precondition(pause.pause(.system) && pause.pause(.session))
+        precondition(!pause.resume(.system) && !pause.resume(.system))
+        precondition(pause.resume(.session) && !pause.resume(.session))
+    }
+    let inputs = InputChanges()
+    precondition(!inputs.matches(7, current: 7) && !inputs.matches(nil, current: nil))
+    inputs.start {}
+    precondition(inputs.matches(7, current: 7) && !inputs.matches(7, current: 8))
+    precondition(!inputs.matches(nil, current: nil) && !inputs.matches(7, current: nil))
+    inputs.stop()
+    precondition(!inputs.matches(7, current: 7))
+    print("1,000 overlapping wake cycles and input monitor lifecycle passed")
     let folder = URL(fileURLWithPath: ".build").appendingPathComponent(UUID().uuidString)
     try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: folder) }

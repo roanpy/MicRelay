@@ -11,6 +11,10 @@ struct AppRuleStore {
     }
 
     func rule(for id: String) -> AppRule {
+        Self.resolve(id, in: entries)
+    }
+
+    static func resolve(_ id: String, in entries: [String: Any]?) -> AppRule {
         guard let entries else { return .disabled }
         guard let raw = entries[id] else { return .inherit }
         guard let name = raw as? String, let rule = AppRule(rawValue: name), rule != .inherit,

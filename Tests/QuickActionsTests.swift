@@ -86,7 +86,14 @@ func testQuickActions() {
     precondition(setup.next == .tryDictation)
     setup.usesDJI = true
     precondition(setup.next == .input)
+    setup.hasIndependentTrigger = true
+    precondition(setup.next == .tryDictation)
+    setup.accessible = false
+    precondition(setup.next == .accessibility)
+    setup.accessible = true
     setup.knownReceiver = false
+    precondition(setup.next == .tryDictation)
+    setup.hasIndependentTrigger = false
     precondition(setup.next == .receiver)
     setup.hasTrigger = false
     precondition(setup.next == .trigger)

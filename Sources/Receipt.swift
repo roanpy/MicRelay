@@ -6,6 +6,7 @@ struct RestoreGate {
     enum Outcome: Equatable { case waiting, restored, uncertain, retained }
     private var firstEmpty: Double?
     private var firstActionable: Double?
+    private var sawEmpty = false
     private static let timeout = 3.0
 
     mutating func sample(age: Double, intact: Bool, empty: Bool, actionable: Bool = false) -> Outcome {
@@ -13,11 +14,12 @@ struct RestoreGate {
         if age >= Self.timeout {
             // Warn only when the same editor still offered an action over a
             // sustained period. A missing AX response is not a failed send.
-            if actionable, let firstActionable, age - firstActionable >= 0.5 { return .retained }
+            if !sawEmpty, actionable, let firstActionable, age - firstActionable >= 0.5 { return .retained }
             return .uncertain
         }
         if actionable { firstActionable = firstActionable ?? age } else { firstActionable = nil }
         guard empty else { firstEmpty = nil; return .waiting }
+        sawEmpty = true
         guard let firstEmpty else { firstEmpty = age; return .waiting }
         return age - firstEmpty >= 0.25 ? .restored : .waiting
     }
