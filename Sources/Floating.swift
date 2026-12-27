@@ -623,7 +623,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             }
             // Keep the stop/send instruction visible. A brief input hint
             // replaces only the app name, never a safety message.
-            if let inputNotice, source == .receiver {
+            if let inputNotice {
                 heading.font = .systemFont(ofSize: 12, weight: .semibold)
                 heading.stringValue = inputNotice
                 heading.toolTip = inputNotice

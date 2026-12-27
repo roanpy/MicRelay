@@ -27,7 +27,13 @@ stage="$work/stage"
 mkdir "$stage" "$work/mount"
 ditto --norsrc --noextattr "$app" "$stage/MicRelay.app"
 ln -s /Applications "$stage/Applications"
-cp Resources/INSTALL.txt "$stage/INSTALL.txt"
+# Keep the bilingual insert synchronized with the actual bundle.
+test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$build"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+{
+  printf 'MicRelay %s · Build %s\n' "$version" "$build"
+  cat Resources/INSTALL.txt
+} > "$stage/INSTALL.txt"
 image="$work/$name.dmg"
 hdiutil create -quiet -volname "MicRelay $version" -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
 hdiutil verify -quiet "$image"
@@ -45,7 +51,7 @@ trap '"${detach[@]}" "$work/mount"' EXIT
 test "$(readlink "$work/mount/Applications")" = /Applications
 codesign --verify --strict --all-architectures "$work/mount/MicRelay.app"
 diff -qr "$stage/MicRelay.app" "$work/mount/MicRelay.app"
-cmp Resources/INSTALL.txt "$work/mount/INSTALL.txt"
+cmp "$stage/INSTALL.txt" "$work/mount/INSTALL.txt"
 trap - EXIT
 "${detach[@]}" "$work/mount"
 mv "$image" "$dir/"

@@ -109,7 +109,11 @@ final class AccessDashboard: NSView {
             for view in [mark, title, detail, action] { addSubview(view) }
         }
         required init?(coder: NSCoder) { nil }
+        private var displayedLevel: SetupCheck.Level?
         func update(_ level: SetupCheck.Level, text: String) {
+            // Skip only identical drawing work. Permissions are still sampled live.
+            guard level != displayedLevel || text != detail.stringValue else { return }
+            displayedLevel = level
             let symbol: String
             switch level {
             case .matched: symbol = "checkmark.circle.fill"; mark.contentTintColor = SettingsGrid.accent
@@ -161,9 +165,9 @@ final class AccessDashboard: NSView {
             addSubview(divider)
         }
         addSubview(drag)
-        for (button, text, symbol, selector, x, y) in [
-            (refreshButton, tr("重新检查", "Recheck"), "arrow.clockwise", #selector(Preferences.refreshChecks), SettingsGrid.page.maxX - 138, SettingsGrid.page.maxY + 54),
-            (restart, tr("重新打开应用", "Relaunch app"), "arrow.triangle.2.circlepath", #selector(Controller.relaunch), SettingsGrid.page.minX, CGFloat(12))
+        for (button, text, symbol, selector, frame) in [
+            (refreshButton, tr("重新检查", "Recheck"), "arrow.clockwise", #selector(Preferences.refreshChecks), SettingsGrid.headerAction),
+            (restart, tr("重新打开", "Relaunch"), "arrow.triangle.2.circlepath", #selector(Controller.relaunch), SettingsGrid.footerAction(0))
         ] {
             button.title = text
             button.bezelStyle = .rounded
@@ -172,9 +176,19 @@ final class AccessDashboard: NSView {
             button.imageHugsTitle = true
             button.target = button === restart ? owner : panel
             button.action = selector
-            button.frame = NSRect(x: x, y: y, width: 138, height: 32)
+            button.frame = frame
             root.addSubview(button)
         }
+    }
+
+    static func guidance(_ access: DisplayAccess, required: Bool) -> String {
+        if !access.accessibility {
+            return tr("先授权辅助功能。已开启仍无效时，请重新打开应用。", "Allow Accessibility. Already on? Relaunch MicRelay.")
+        }
+        if required && !access.input {
+            return tr("DJI 按键还需输入监控。其他触发方式可独立使用。", "Only the DJI button still needs Input Monitoring.")
+        }
+        return tr("权限已就绪。点「完成」后在目标应用测试。", "Access ready. Click Done and test in the target app.")
     }
 
     func updatePermissions(_ access: DisplayAccess, required: Bool) {

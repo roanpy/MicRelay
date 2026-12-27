@@ -1,4 +1,36 @@
 import Foundation
+import CoreFoundation
+
+/// Missing entries inherit. Unknown entries are inactive and are preserved on disk.
+/// Read live defaults on each decision, including the final submission check.
+struct AppRuleStore {
+    let defaults: UserDefaults
+    var entries: [String: Any]? {
+        guard let value = defaults.object(forKey: "appRules") else { return [:] }
+        return value as? [String: Any]
+    }
+
+    func rule(for id: String) -> AppRule {
+        guard let entries else { return .disabled }
+        guard let raw = entries[id] else { return .inherit }
+        guard let name = raw as? String, let rule = AppRule(rawValue: name), rule != .inherit,
+              AppRule.choices(for: id, systemOnly: false, saved: .inherit).contains(rule)
+        else { return .disabled }
+        return rule
+    }
+
+    func save(_ rule: AppRule, for id: String) throws {
+        guard var entries, Route.configurable(id) else { throw RuleFile.Invalid.rule }
+        if rule != .inherit {
+            guard entries[id] != nil || entries.count < RuleFile.maxRules else { throw RuleFile.Invalid.tooMany }
+            // Validate only the edited entry. A newer client's other entries must survive.
+            _ = try RuleFile([id: rule.rawValue])
+        }
+        entries[id] = rule == .inherit ? nil : rule.rawValue
+        defaults.set(entries, forKey: "appRules")
+    }
+}
+
 
 /// Only explicit adapter selections are portable. Device grants, activation and
 /// send policy always stay local. Decode and validate the entire file first.
@@ -74,8 +106,7 @@ struct RuleFile {
     }
 
     private static func current(_ defaults: UserDefaults) throws -> [String: String] {
-        guard let stored = defaults.object(forKey: "appRules") else { return [:] }
-        guard let current = stored as? [String: String] else { throw Invalid.rule }
+        guard let current = AppRuleStore(defaults: defaults).entries as? [String: String] else { throw Invalid.rule }
         return current
     }
 
@@ -142,11 +173,24 @@ struct LocalSubmission {
     static func forAdapter(_ adapter: NativeApp, defaults: UserDefaults) -> Self? {
         adapter == .codex ? .codex(defaults) : nil
     }
-    var enabled: Bool { defaults.bool(forKey: "submit") }
-    var mode: BusyMode { BusyMode(rawValue: defaults.integer(forKey: "busyMode")) ?? .manual }
+    // UserDefaults.bool/integer coerce strings and numbers. A malformed preference
+    // must not turn on auto-send or promote a busy action to Steer.
+    var enabled: Bool {
+        guard let value = defaults.object(forKey: "submit") as? NSNumber,
+              CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
+        return value.boolValue
+    }
+    var mode: BusyMode {
+        guard let value = defaults.object(forKey: "busyMode") as? NSNumber,
+              CFGetTypeID(value) != CFBooleanGetTypeID(), let index = Int(exactly: value)
+        else { return .manual }
+        return BusyMode(rawValue: index) ?? .manual
+    }
     var delivery: Delivery {
-        if let value = defaults.string(forKey: "delivery") { return Delivery(rawValue: value) ?? .confirm }
-        return enabled ? .immediate : .confirm
+        // Only a missing key represents a legacy install.
+        guard let stored = defaults.object(forKey: "delivery") else { return enabled ? .immediate : .confirm }
+        guard let value = stored as? String else { return .confirm }
+        return Delivery(rawValue: value) ?? .confirm
     }
     func setEnabled(_ value: Bool) {
         defaults.set(delivery.rawValue, forKey: "delivery")

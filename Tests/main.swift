@@ -209,9 +209,14 @@ for controls in [["听写"], ["Dictate","Voice"], ["聽寫","語音"]] {
         check(!ComposerPolicy.canArm(count:0,controls:controls+[label]))
     }
 }
-for label in ["移除附件", "Remove attachment", "移除文件", "Remove image"] {
+for label in ["移除附件", "Remove attachment", "移除文件", "Remove image", "刪除附件", "删除图片",
+              "Delete file", "  DELETE  IMAGE  ", "刪除檔案", "删除文件", "刪除圖片", "Remove photo"] {
     check(ComposerPolicy.manualReason(count:0,controls:["听写",label]) == .attachment)
     check(!StopGate.validRow(["听写","发送",label]))
+}
+var corrected = StopGate(submit: true)
+for (time, revision, expected) in [(0.1, UInt64(0), StopGate.Outcome.wait), (0.6, 1, .wait), (1, 1, .wait), (1.1, 1, .send)] {
+    check(corrected.sample(elapsed: time, unchanged: true, stopped: true, count: 2, sendReady: true, revision: revision) == expected)
 }
 var changing = StopGate(submit:true)
 check(changing.sample(elapsed:0.1,unchanged:true,stopped:true,count:2,sendReady:true) == .wait)
@@ -794,6 +799,44 @@ func checkRuleMerge() throws {
     }
 }
 try checkRuleMerge()
+
+private func checkDamagedSettings() throws {
+    let name = "MicRelay.storage." + UUID().uuidString
+    let d = UserDefaults(suiteName: name)!
+    defer { d.removePersistentDomain(forName: name) }
+    let policy = LocalSubmission.codex(d)
+    let store = AppRuleStore(defaults: d)
+    let id = NativeApp.codex.rawValue
+    check(store.rule(for: id) == .inherit)
+    for malformed: Any in ["true", 1, "YES", [true]] {
+        d.set(malformed, forKey: "submit")
+        check(!policy.enabled && policy.delivery == .confirm)
+    }
+    d.set(true, forKey: "submit")
+    check(policy.enabled && policy.delivery == .immediate)
+    for malformed: Any in [true, "2", 1.5, -1, 999, [1]] {
+        d.set(malformed, forKey: "busyMode")
+        d.set(malformed, forKey: "delivery")
+        check(policy.mode == .manual && policy.delivery == .confirm)
+    }
+    d.set("unexpected", forKey: "appRules")
+    check(store.rule(for: id) == .disabled)
+    check((try? store.save(.inherit, for: id)) == nil)
+    check(d.string(forKey: "appRules") == "unexpected")
+    d.set(["org.future": "future", id: "inherit"], forKey: "appRules")
+    check(store.rule(for: id) == .disabled)
+    try store.save(.system, for: id)
+    check(store.rule(for: id) == .system && store.entries?["org.future"] as? String == "future")
+    check((try? store.save(.buttons, for: id)) == nil && store.rule(for: id) == .system)
+    d.set(Dictionary(uniqueKeysWithValues: (0..<100).map { ("org.app" + String($0), "system") }), forKey: "appRules")
+    check((try? store.save(.system, for: id)) == nil)
+    try store.save(.menuOnly, for: "org.app0")
+    try store.save(.inherit, for: "org.app1")
+    try store.save(.system, for: id)
+    let saved = store.entries as! [String: String]
+    check(saved.count == RuleFile.maxRules && (try? RuleFile(saved)) != nil)
+}
+try checkDamagedSettings()
 for command in ConversationCommand.names {
     check(ConversationCommand.index(["New Window",command], enabled:[true,true]) == 1)
     check(ConversationCommand.index([command], enabled:[false]) == nil)

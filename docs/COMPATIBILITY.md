@@ -1,5 +1,52 @@
 # MicRelay · 兼容性与验收 / Compatibility and verification
 
+## Build 50
+
+0.9.9 Beta，临时签名，未经 Apple 公证。详见[听写收音设置](WORKFLOWS.md#build-50)。
+
+| 测试 / Test | Apple Silicon | x86_64 via Rosetta |
+| --- | --- | --- |
+| 策略逻辑 / Policy | 3,827 | 3,827 |
+| 界面与收音策略模拟 / UI and simulated input routing | 中文 + English | 中文 + English |
+| 隔离辅助功能控件 / AX controls | 39/39 | 39/39 |
+| 跨进程模拟 / Synthetic flows | 71/71 | 70/71 诊断轮 / diagnostic run |
+
+Rosetta 多次在不同环节出现焦点丢失。诊断轮仅在临时测试窗口调整事件循环和汇总方式，保留原断言，alternateFn 启动后焦点检查失败。使用原测试逻辑单独复查 alternateFn、five、returnOverride、swapFn，4 项通过。尚未取得整轮稳定通过的结果。双架构安装包通过只读挂载、包内内容、签名与 SHA-256 校验。
+
+### 真机验证 / Live verification
+
+在一台 Apple Silicon Mac 上使用 Codex 桌面版和 DJI Mic Mini 2 USB 接收器。先启用「仅测试启停」，再恢复普通发送和忙时插队。
+
+| 触发 / Trigger | macOS 默认输入 / Default input | 启停 / Start & stop | 普通发送 / Send | 忙时插队 / Steer |
+| --- | --- | --- | --- | --- |
+| 双击 Fn / Double Fn | 内置 / Built-in | 通过 / Pass | 1 条 / Once | 1 条 / Once |
+| DJI 短按 / Short press | Wireless Mic Rx | 通过 / Pass | 1 条 / Once | 1 条 / Once |
+
+一次 DJI 启停测试在切换应用时中断，保持原输入框后补测通过。普通发送记录显示输入框已清空，插队记录显示已请求。结合当前对话实际收件及操作人反馈确认结果。收音验证依据系统默认输入和听写表现，未采集音频。应用独立输入、发射器无线链路检测和实体 Intel Mac 未验证。
+
+Both triggers were exercised on one Apple Silicon Mac with Codex and a DJI Mic Mini 2 receiver. One DJI stop test was interrupted by an app switch and passed on a repeat with focus maintained. The send and steer results combine local event status, observed message arrival and operator feedback. No audio was captured by MicRelay. The selected system input does not prove which input a separately configured app uses.
+
+The Rosetta diagnostic run kept the original assertions while adjusting the temporary test panel’s event loop and reporting. One case lost focus. All four affected cases passed in a separate targeted run. Full-suite reliability on Rosetta, physical Intel hardware and transmitter link detection remain unverified.
+
+## Build 49
+
+| 测试 / Test | Apple Silicon | x86_64 via Rosetta |
+| --- | --- | --- |
+| 策略逻辑 / Policy | 3,827 | 3,827 |
+| 菜单、浮窗、设置 / AppKit smoke | 中文 + English | 中文 + English |
+| 隔离辅助功能控件 / AX controls | 39/39 | 39/39 |
+| 跨进程模拟 / Synthetic flows | 69/69 | 69/69 |
+
+本地候选版，临时签名，未经 Apple 公证。该轮测试时的公开版本为 Beta 45。详见[异常处理与真机验收](WORKFLOWS.md#build-49)。
+
+- **发送保护**　隔离编辑器模拟在倒计时内把 9 个字符替换成另 9 个字符。修复前请求提交 1 次，修复后收到变更通知便取消，提交 0 次。模拟接收器断开、核对中切换输入设备和无法注册编辑器监听，提交均为 0 次。
+- **恢复与启动**　用模拟的 Fn 冲突验证取消旧任务及首次恢复检查。用独立进程验证第二份实例拿不到锁，首进程异常退出后可重新获取。睡眠与会话切换重叠通过状态测试。
+- **更新与打包**　用项目的更新代码实连 GitHub，模拟 Build 44 可获取 Beta 45，下载文件与本地存档逐字节相同且保留隔离标记。Build 49 未提示降级。通用包通过双架构、临时签名、只读挂载、内容比对及 SHA-256 检查。
+
+**Local candidate, ad hoc signed and not notarized.** An equal-length edit reported during the countdown now cancels the pending submission. Simulated device changes and observer failure also resulted in zero submissions. A separate process verified lock recovery after an abrupt exit. A live GitHub check downloaded the public Beta 45 for a simulated Build 44 and offered no downgrade for Build 49. The DMG matched the archived file and retained quarantine.
+
+本轮没有向真实对话发键或提交。Fn、DJI、真实 Codex、实体 Intel Mac 和系统休眠唤醒仍需实机复测。 / Physical triggers, live Codex delivery, Intel hardware and an actual sleep/wake cycle remain unverified.
+
 ## Build 45
 
 | 测试 / Test | Apple Silicon | x86_64 via Rosetta |

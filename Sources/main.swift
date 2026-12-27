@@ -8,8 +8,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.defaults = defaults
         super.init()
     }
+    private var lease: InstanceLease?
+    private var suspension = Suspension()
     var permissionWatch: Timer?
-    private var grantHelper: GrantHelper?
+    var grantHelper: GrantHelper?
     var relaunching = false
     var feedback: Timer?
     var sessionWatch: Timer?
@@ -24,6 +26,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var wakeTask: DispatchWorkItem?
     var menuApp: NSRunningApplication?
     private let router = TargetRouter()
+    var switchingTarget: Bool {
+        router.recalling || (launching.map { ProcessInfo.processInfo.systemUptime - $0.time < 10 } ?? false)
+    }
     private var launching: (id: String, time: Double)?
     private(set) var windowLock: WindowLock?
     var fixedID: String? { defaults.string(forKey: "fixedApp") }
@@ -42,23 +47,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(lock != nil, forKey: "lockWindow")
         configure()
     }
+    var ruleStore: AppRuleStore { AppRuleStore(defaults: defaults) }
     var configuredIDs: [String] {
-        Set((defaults.dictionary(forKey: "appRules") ?? [:]).keys).union(appShortcuts.keys).sorted()
+        Set((ruleStore.entries ?? [:]).keys).union(appShortcuts.keys).sorted()
     }
 
     func rule(for id: String?) -> AppRule {
-        guard let id, let stored = defaults.dictionary(forKey: "appRules")?[id] else { return .inherit }
-        guard let name = stored as? String, let rule = AppRule(rawValue: name),
-              AppRule.choices(for: id, systemOnly: false, saved: .inherit).contains(rule) else { return .disabled }
-        return rule
+        guard let id else { return .inherit }
+        return ruleStore.rule(for: id)
     }
 
-    func setRule(_ rule: AppRule, for id: String) {
-        guard !id.isEmpty else { return }
-        var rules = defaults.dictionary(forKey: "appRules") ?? [:]
-        rules[id] = rule == .inherit ? nil : rule.rawValue
-        defaults.set(rules, forKey: "appRules")
+    @discardableResult
+    func setRule(_ rule: AppRule, for id: String) -> Error? {
+        do { try ruleStore.save(rule, for: id) }
+        catch { return error }
         configure()
+        return nil
     }
 
     var scoped: Bool { !systemOnly && !defaults.bool(forKey: "allApps") }
@@ -96,7 +100,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var receiverRetry: DispatchWorkItem?
     var receiverGeneration = 0
     let inputChanges = InputChanges()
-    var currentInputHint: InputHint?
+    // Ephemeral Core Audio ID only. No microphone names or audio retained.
+    private var sessionInput: UInt32?
+    var microphoneMode: MicrophoneMode { MicrophoneMode.read(defaults) }
+
+    func prepareMicrophone(_ mode: MicrophoneMode, source: Trigger, allowed: () -> Bool) async -> String? {
+        let choice = await MicrophoneRouter().prepare(mode, source: source, original: sessionInput, allowed: allowed)
+        switch choice {
+        case .unchanged: return nil
+        case .blocked(let issue): return issue.message
+        case .select(let device):
+            guard allowed(), !Task.isCancelled, !voice.observing,
+                  InputDevice.currentID == device else { return MicIssue.changed.message }
+            sessionInput = device
+            return nil
+        }
+    }
+    var currentInputHint: String?
     var inputHintUntil: TimeInterval = 0
     private var announcedStart = false
     private(set) var preferences: Preferences?
@@ -109,24 +129,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var settingsBusy: Bool {
         relaunching || preferences?.isKeyWindow == true || preferences?.capturingShortcut == true ||
             preferences?.attachedSheet != nil || NSApp.modalWindow != nil
-    }
-
-    private var effectiveShortcut: Shortcut? {
-        triggerShortcut(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-    }
-    func syncKeyboard() {
-        fn.stop()
-        guard active && !suspended && !testing && !settingsBusy && inScope else { shortcut.stop(); return }
-        shortcut.action = { [weak self] in self?.press(.shortcut) }
-        if let key = effectiveShortcut {
-            let target = fixedID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-            if target == NativeApp.codex.rawValue && key.codexMatch() == .conflict {
-                shortcut.stop()
-            } else if !shortcut.replace(key) { shortcut.stop() }
-        } else { shortcut.stop() }
-        if fnEnabled && AXIsProcessTrusted() {
-            fn.start { [weak self] in self?.press(.fn) }
-        }
     }
 
     let fn = FnShortcut()
@@ -165,7 +167,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func endTrial() { setTrial(false) }
     var auto: Bool { codexPolicy.enabled }
     lazy var receiver = USBReceiver(update: { [weak self] message in
-        guard let self, !self.voice.observing || self.sessionTrigger == .receiver else { return }
+        guard let self else { return }
+        if self.voice.observing {
+            if self.sessionTrigger == .receiver { self.disarmForDeviceChange() }
+            return
+        }
+        guard !self.runner.busy && !self.switchingTarget else { return }
         self.reset()
         self.show(message)
     }, press: { [weak self] in self?.press() })
@@ -184,7 +191,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startRelay()
     }
 
-    func startRelay() {
+    @discardableResult
+    func startRelay() -> Bool {
+        guard let lease = InstanceLease.acquire() else {
+            let alert = NSAlert()
+            alert.messageText = tr("未启动第二份 MicRelay", "MicRelay could not start")
+            alert.informativeText = tr("请先退出其他副本。若没有副本运行，请检查应用支持目录是否可写。", "Quit any other copy first. If none is open, check access to Application Support.")
+            alert.runModal()
+            NSApp.terminate(nil)
+            return false
+        }
+        self.lease = lease
         receiver.connectionChanged = { [weak self] link in
             let event: RelayEvent = switch link {
             case .ready: .receiverReady
@@ -194,6 +211,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.record(event, source: .receiver)
         }
         inputChanges.start { [weak self] in
+            if let self, self.voice.observing, let input = self.sessionInput, input != InputDevice.currentID {
+                self.disarmForDeviceChange()
+            }
             self?.updateInputHint()
             self?.preferences?.refreshInputDevice()
             self?.refreshPanel()
@@ -208,9 +228,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
             name: NSWorkspace.didWakeNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleepNow),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sessionPaused),
             name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sessionResumed),
             name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         configure()
         syncPanel()
@@ -218,6 +238,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             defaults.set(true, forKey: "introduced")
             openMenu()
         }
+        return true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -265,14 +286,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !changedScope { syncKeyboard() }
     }
 
-    @objc func sleepNow() {
+    @objc func sleepNow() { pauseFor(.system) }
+    @objc func sessionPaused() { pauseFor(.session) }
+    @objc func wake() { resumeAfter(.system) }
+    @objc func sessionResumed() { resumeAfter(.session) }
+
+    private func pauseFor(_ reason: Suspension.Reason) {
+        suspension.pause(reason)
+        stopPermissionWatch()
         dismissGrantHelper()
         wakeTask?.cancel()
         suspended = true
         configure()
     }
 
-    @objc func wake() {
+    private func resumeAfter(_ reason: Suspension.Reason) {
+        guard suspension.resume(reason), suspended else { return }
         wakeTask?.cancel()
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.suspended else { return }
@@ -292,14 +321,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menuApp = NSWorkspace.shared.frontmostApplication
         menuOpen = true
         allowNavigation = !runner.busy && !voice.observing && !router.recalling
-        reset()
+        if case .recording = transient, !runner.busy, !switchingTarget,
+           sessionTrigger != nil, sessionTrigger != .receiver || USBReceiver.hasPermission,
+           voice.preserveStopAfterMenu() {
+            fn.reset()
+            transient = .recording(false)
+            record(.manual(.menu), source: sessionTrigger)
+            show(tr("听写中 · 本次仅停止", "Dictating · Stop only"))
+        } else {
+            reset()
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         if !menuOpen { beginMenu() }
     }
 
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+        fn.reset()
+    }
 
     @objc func statusClick() {
         guard let event = NSApp.currentEvent, event.type == .leftMouseUp else { openMenu(); return }
@@ -351,7 +392,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             else if !testing && !access.accessibility { detail = tr("请允许辅助功能", "Allow Accessibility") }
             else { detail = tr("请重新连接接收器", "Reconnect receiver") }
         }
-        let inputNotice = ProcessInfo.processInfo.systemUptime < inputHintUntil ? currentInputHint?.label : nil
+        let inputNotice = ProcessInfo.processInfo.systemUptime < inputHintUntil ? currentInputHint : nil
         floating?.render(state, status: detail, seconds: seconds, canSubmit: sessionTrigger == .panel && auto && !trial,
                          manualReason: auto ? voice.manualReason : nil, source: sessionTrigger, phase: stopPhase, app: voice.sessionApp, countdown: voice.review, targetName: fixedName, delivery: delivery, inputNotice: inputNotice, trial: trial)
     }
@@ -468,6 +509,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button?.title = testing ? " \(taps)" : (countdown ?? "")
     }
 
+    private func disarmForDeviceChange() {
+        guard voice.disarmForDeviceChange() else { return }
+        sessionInput = nil
+        record(.manual(.device), source: sessionTrigger)
+        if case .recording = transient { transient = .recording(false) }
+        show(tr("设备已变 · 本次不发送", "Device changed · No send"))
+    }
+
     @objc func reset() {
         runner.cancel()
         // Opening a menu, switching apps or revoking access may interrupt
@@ -481,6 +530,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clock = SessionClock()
         seconds = 0
         sessionTrigger = nil
+        sessionInput = nil
         announcedStart = false
         currentInputHint = nil
         inputHintUntil = 0
@@ -495,13 +545,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Re-evaluate live authorization at dispatch, never from a cached UI label.
     func canSubmitNow(mode: BusyMode, delivery timing: Delivery) -> Bool {
-        guard let source = sessionTrigger, active, !suspended, !testing, !trial,
+        guard let source = sessionTrigger, let sessionInput, sessionInput == InputDevice.currentID, active, !suspended, !testing, !trial,
               !menuOpen, !settingsBusy, codexCanSubmit, auto, mode == busyMode, timing == delivery,
               fixedID == nil || fixedID == NativeApp.codex.rawValue,
               !needsLock || windowLock?.matches(Focus.current()) == true else { return false }
         switch source {
         case .receiver: return enabled && listening && USBReceiver.hasPermission && receiver.originalDeviceConnected
-        case .fn: return fnEnabled && FnShortcut.binding == .free
+        case .fn: return fnEnabled && fn.listening && FnShortcut.binding == .free
         case .shortcut: return shortcut.current != nil && shortcut.current == triggerShortcut(front: NativeApp.codex.rawValue)
         case .panel: return panelShown
         }
@@ -613,6 +663,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         runner.cancel()
         cancelRecovery()
+        stopPermissionWatch()
         inputChanges.stop()
         shortcut.stop()
         fn.stop()
@@ -763,6 +814,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stopPhase = nil
         feedback?.invalidate()
         sessionWatch?.invalidate()
+        if !voice.observing { sessionInput = InputDevice.currentID }
         beginTrigger(source, app: app, recalled: recalled, expected: expected, profile: profile) { [weak self] result in
             self?.completeTrigger(result, source: source)
         }
@@ -777,6 +829,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         show(result.message)
         if case .system(let action) = result { record(.system(action), source: source) }
         if !result.accepted { record(.rejected, source: source) }
+        if voice.observing && (sessionInput == nil || sessionInput != InputDevice.currentID) {
+            disarmForDeviceChange()
+        }
         if voice.stopping { record(.stopping, source: source); watchStop(); return }
         watchSession()
         // Indicate receipt in the status bar without activating a window.
@@ -792,27 +847,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private var keyboardWarning = false
-    private func showKeyboardStatus() {
-        keyboardWarning = true
-        if effectiveShortcut != nil && shortcut.current == nil {
-            show(tr("快捷键冲突，请重新设置", "Shortcut unavailable"))
-        } else if !panelShown && !fnEnabled && shortcut.current == nil {
-            show(tr("请在常用中设置触发方式", "Choose a trigger in General"))
-        } else if fnEnabled && FnShortcut.binding != .free {
-            show(tr("双击 Fn 不可用，请检查键盘设置", "Double Fn unavailable · Check Keyboard"))
-        } else {
-            keyboardWarning = false
-            show(tr("就绪", "Ready"))
-        }
-    }
-
+    var keyboardWarning = false
     func configure(request: Bool = false) {
         cancelRecovery()
         lastScope = inScope
         syncKeyboard()
-        permissionWatch?.invalidate()
-        permissionWatch = nil
         receiver.stop()
         waitingForAccess = false
         listening = false
@@ -850,26 +889,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         openReceiver(profile)
         refreshPanel()
-    }
-
-    // Only poll while the user is granting a permission, for at most two minutes.
-    func watchPermission(input: Bool) {
-        let end = ProcessInfo.processInfo.systemUptime + 120
-        permissionWatch?.invalidate()
-        let watch = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self, ProcessInfo.processInfo.systemUptime < end else { timer.invalidate(); return }
-                if input ? USBReceiver.hasPermission : AXIsProcessTrusted() {
-                    // Granting DJI access must not interrupt an active Fn session.
-                    guard !self.voice.observing else { return }
-                    self.preferences?.dashboard.updatePermissions(DisplayAccess(), required: self.enabled || self.testing)
-                    self.configure()
-                }
-            }
-        }
-        permissionWatch = watch
-        RunLoop.main.add(watch, forMode: .common)
-        RunLoop.main.add(watch, forMode: .modalPanel)
     }
 
     private func statusColor(_ access: DisplayAccess) -> NSColor {
@@ -921,6 +940,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func settingsClosed(_ panel: Preferences) {
         guard preferences === panel else { return }
+        stopPermissionWatch()
         dismissGrantHelper()
         let origin = settingsOrigin
         preferences = nil
@@ -929,6 +949,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if NSApp.isActive, let origin, !origin.isTerminated, origin.processIdentifier != getpid() {
             origin.activate(options: [])
         }
+        resumeKeyboardIfNeeded()
     }
 
     func settingsFocused() {
@@ -984,55 +1005,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
-    @objc func openAccessibility() { privacy(input: false) }
-    @objc func openInput() { privacy(input: true) }
-
-    private func dismissGrantHelper() {
-        grantHelper?.orderOut(nil)
-        grantHelper = nil
-    }
-
-    private func privacy(input: Bool) {
-        dismissGrantHelper()
-        if preferences == nil {
-            menuApp = NSWorkspace.shared.frontmostApplication
-            settings()
-        }
-        preferences?.show(.access)
-        let granted = input ? USBReceiver.hasPermission : AXIsProcessTrusted()
-        if !granted {
-            // Register the requesting app once per run. A denied prompt may never reappear.
-            if input && !requestedInput {
-                requestedInput = true
-                USBReceiver.requestPermission()
-            } else if !input && !requestedAX {
-                requestedAX = true
-                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            }
-            watchPermission(input: input)
-        }
-        let pane = input ? "Privacy_ListenEvent" : "Privacy_Accessibility"
-        DispatchQueue.main.async {
-            for host in ["com.apple.preference.security", "com.apple.settings.PrivacySecurity.extension"] {
-                if let url = URL(string: "x-apple.systempreferences:" + host + "?" + pane),
-                   NSWorkspace.shared.open(url) {
-                    if !granted, let panel = self.preferences {
-                        let helper = GrantHelper(input: input, screen: panel.screen)
-                        self.grantHelper = helper
-                        helper.orderFrontRegardless()
-                    }
-                    return
-                }
-            }
-            let alert = NSAlert()
-            alert.messageText = tr("请打开系统设置 → 隐私与安全", "Open System Settings → Privacy & Security")
-            alert.informativeText = input ? tr("输入监控 → MicRelay", "Input Monitoring → MicRelay")
-                : tr("系统与 App 保护覆盖（辅助功能）→ MicRelay", "Accessibility → MicRelay")
-            alert.runModal()
-        }
-    }
-    private var requestedAX = false
-    private var requestedInput = false
+    var requestedAX = false
+    var requestedInput = false
 
     @objc func toggleMaster() {
         defaults.set(active, forKey: "paused")
@@ -1105,7 +1079,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         自定义快捷键与双击 Fn 都无需 DJI。双击 Fn 默认关闭。只有系统释放该手势并单独启用后，双击才相当于短按一次。
 
-        听写需要辅助功能。使用 DJI 按键还需输入监控。测试模式只计数。
+        听写需要辅助功能。DJI 按键还需输入监控。「开始计数」只检测按键，「测试听写」会录音但不发送。
 
         在当前对话中短按一下就松开，说完再短按一下。不要按住，长按可能触发硬件配对。Codex 优先用 ⌘⇧D 开始听写，在“应用规则”页可为 Antigravity 启用原生听写，停止后请手动发送。未配置的应用默认不触发。
 
@@ -1113,17 +1087,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         """, """
         Tap the transmitter once to start and again to finish. Holding it may start hardware pairing.
 
-        Dictation needs Accessibility. DJI buttons also need Input Monitoring. Test mode only counts taps.
+        Dictation needs Accessibility. DJI buttons also need Input Monitoring. Start counting checks taps only. Test dictation records without sending.
 
         Option-click the icon to toggle control. Shift-click to test. Hover for settings, right-click for the menu, or drag to either side to tuck it away. Click the droplet to expand. The square stops without sending. The paper plane requests submission. Disable voice control to pause all triggers.
 
         Codex prefers ⌘⇧D to start dictation. Enable native Antigravity dictation in App rules and send manually. Other apps are off by default. A custom shortcut, the floating button and optional double Fn work without DJI. Use Controls to fix a target, lock a window or test without sending. Choose timing in App rules. During a countdown press again to cancel. Finish dictation in the original app before quitting.
         """)
         alert.addButton(withTitle: tr("关闭", "Close"))
-        alert.addButton(withTitle: tr("查看 GitHub 发布记录", "View GitHub releases"))
-        if alert.runModal() == .alertSecondButtonReturn,
-           let url = URL(string: "https://github.com/roanpy/MicRelay/releases") {
-            NSWorkspace.shared.open(url)
+        alert.addButton(withTitle: UpdatePrompt.github)
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSWorkspace.shared.open(BetaUpdate.releases)
         }
     }
 }

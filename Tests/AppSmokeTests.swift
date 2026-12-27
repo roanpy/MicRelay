@@ -56,7 +56,9 @@ func runAppSmokeTests() {
     let suite = "io.github.roanpy.MicRelay.test." + UUID().uuidString
     let prefs = UserDefaults(suiteName: suite)!
     defer { prefs.removePersistentDomain(forName: suite) }
+    testRuntimeGuards()
     testReleaseSelection()
+    testUpdateReminder(prefs)
     let first = Controller(defaults: prefs)
     first.configure()
     first.menuNeedsUpdate(first.menu)
@@ -152,9 +154,11 @@ func runAppSmokeTests() {
         prefs.set(true, forKey: "submit")
         prefs.set("five", forKey: "delivery")
         prefs.set(NativeApp.codex.rawValue, forKey: "fixedApp")
+        prefs.set(MicrophoneMode.byTrigger.rawValue, forKey: MicrophoneMode.key)
         settings.show(.actions)
+        precondition(settings.microphone.titleOfSelectedItem == MicrophoneMode.byTrigger.title)
         renderSettings(actions: true)
-        for key in ["submit", "delivery", "fixedApp"] { prefs.removeObject(forKey: key) }
+        for key in ["submit", "delivery", "fixedApp", MicrophoneMode.key] { prefs.removeObject(forKey: key) }
         settings.removeRule()
         settings.show(.general)
     }
@@ -508,6 +512,12 @@ func runAppSmokeTests() {
     next.setRule(.inherit, for: "example.test")
     precondition(first.route(for: "example.test") == .disabled)
     next.sleepNow()
+    next.sessionPaused()
+    next.wake()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.95))
+    precondition(next.suspended && !next.listening)
+    next.sessionResumed()
+    next.sleepNow()
     precondition(next.suspended && !next.listening && !next.testing)
     next.wake()
     // Wait for the scheduled wake callback, not one run-loop iteration.
@@ -560,6 +570,7 @@ func runAppSmokeTests() {
     print("Menu, panel, app rules, sleep/wake and preferences passed", Language.chinese ? "zh" : "en")
 }
 
+@MainActor
 private func testReleaseSelection() {
     func release(_ tag: String, _ draft: Bool = false, _ beta: Bool = true,
                  _ root: String = "https://github.com/roanpy/MicRelay/releases/download") -> [String: Any] {
@@ -574,15 +585,152 @@ private func testReleaseSelection() {
     let tag = "v0.9.9-beta.45"
     let mixed = [release("v1.3.1", false, false), release("v0.9.9-beta.50", true),
                  release("v0.9.9-beta.9"), release(tag)]
+    do { _ = try lookup([release(tag), release("v0.9.10-beta.45")]); preconditionFailure("Duplicate build") }
+    catch BetaUpdate.Failure.incomplete {} catch { preconditionFailure("Unexpected failure") }
     let chosen = try! lookup(mixed)
     precondition(chosen?.build == 45 && chosen?.download.host == "github.com")
     precondition(chosen?.digest.count == 64 && chosen?.checksum.lastPathComponent.hasSuffix(".dmg.sha256") == true)
+    try! testVerifiedDownload(chosen!)
     precondition(try! lookup(mixed, 45) == nil)
     precondition(try! lookup([release("v0.9.8-beta.100")]) == nil)
+    let mixedVersions = mixed + [release("v0.9.8-beta.100")]
+    precondition(try! lookup(mixedVersions)?.build == 45)
+    precondition(try! lookup(mixedVersions.reversed())?.build == 45)
     var incomplete = release(tag)
     incomplete["assets"] = []
     for bad in [release(tag, false, true, "https://example.org"), incomplete, release(tag + "/a"),
                 release("v1.3.1", false, false)] {
         do { _ = try lookup([bad]); preconditionFailure("Untrusted beta release") } catch {}
     }
+}
+
+@MainActor
+private func testVerifiedDownload(_ beta: BetaUpdate) throws {
+    precondition(BetaUpdate.isAssetHost(URL(string: "https://release-assets.githubusercontent.com/example")!))
+    for address in ["http://release-assets.githubusercontent.com/file", "https://example.com",
+                    "https://release-assets.githubusercontent.com.example.org/a",
+                    "https://user@release-assets.githubusercontent.com/file",
+                    "https://release-assets.githubusercontent.com:9000/"] {
+        precondition(!BetaUpdate.isAssetHost(URL(string: address)!))
+    }
+    let file = beta.download.lastPathComponent
+    let line = beta.digest + "  " + file
+    try beta.verifyChecksum(Data((line + "\n").utf8))
+    for bad in [line + "\n" + line, line + ".txt", "", String(repeating: "0", count: 64) + "  " + file] {
+        do { try beta.verifyChecksum(Data(bad.utf8)); preconditionFailure("Bad checksum accepted") }
+        catch BetaUpdate.DownloadError.integrity {}
+    }
+    let directory = URL(fileURLWithPath: ".build", isDirectory: true).appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    do { _ = try beta.saveVerified(Data("wrong".utf8), to: directory); preconditionFailure("Corrupt DMG saved") }
+    catch BetaUpdate.DownloadError.integrity {}
+    precondition(try! FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    let valid = BetaUpdate(version: beta.version, build: beta.build, download: beta.download,
+        page: beta.page, checksum: beta.checksum, digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    let original = directory.appendingPathComponent(file)
+    try Data("keep".utf8).write(to: original)
+    let copy = try valid.saveVerified(Data("abc".utf8), to: directory)
+    precondition((try! Data(contentsOf: original)) == Data("keep".utf8))
+    precondition(copy != original && (try! Data(contentsOf: copy)) == Data("abc".utf8))
+    precondition(try! copy.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil)
+    let offer = UpdatePrompt.result(.success(beta), build: 44)
+    let suite = "MicRelay.updates." + UUID().uuidString
+    let storage = UserDefaults(suiteName: suite)!
+    defer { storage.removePersistentDomain(forName: suite) }
+    offer.accessoryView = ReminderOptions(reminder: UpdateReminder(defaults: storage), available: beta.build)
+    precondition(offer.buttons.count == 3 && offer.buttons.last?.keyEquivalent == "\u{1b}")
+    for prompt in [offer, UpdatePrompt.result(.success(nil), build: 45),
+                   UpdatePrompt.result(.failure(BetaUpdate.Failure.incomplete), build: 44),
+                   UpdatePrompt.failure(BetaUpdate.DownloadError.integrity),
+                   UpdatePrompt.failure(BetaUpdate.DownloadError.write),
+                   UpdatePrompt.failure(BetaUpdate.DownloadError.tooLarge),
+                   UpdatePrompt.failure(BetaUpdate.Failure.unavailable)] {
+        precondition(prompt.buttons[1].title == UpdatePrompt.github)
+        precondition(prompt === offer || prompt.buttons.count == 2)
+        prompt.layout()
+        if let extra = prompt.accessoryView {
+            precondition(extra.bounds.width >= extra.subviews.map { $0.frame.maxX }.max()!)
+        }
+        for button in prompt.buttons {
+            precondition(button.frame.width >= button.intrinsicContentSize.width - 2, button.title)
+        }
+    }
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        offer.window.appearance = NSAppearance(named: .aqua)
+        offer.layout()
+        let view = offer.window.contentView!
+        view.layoutSubtreeIfNeeded()
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let name = Language.chinese ? "update-zh.png" : "update-en.png"
+        let canvas = NSImage(size: view.bounds.size)
+        canvas.lockFocus()
+        NSColor.white.setFill()
+        view.bounds.fill()
+        let snapshot = NSImage(size: view.bounds.size)
+        snapshot.addRepresentation(rep)
+        snapshot.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1)
+        canvas.unlockFocus()
+        try NSBitmapImageRep(data: canvas.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+    }
+    print("Update prompts, asset host, checksum, quarantine and download collision passed")
+}
+
+@MainActor
+private func testUpdateReminder(_ defaults: UserDefaults) {
+    let notice = UpdateReminder(defaults: defaults)
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    precondition(!notice.enabled && !notice.due(at: now))
+    notice.checked(at: now, available: 49)
+    precondition(defaults.object(forKey: "checkedAt") == nil && notice.notice(current: 48) == nil)
+    let options = ReminderOptions(reminder: notice, available: 49)
+    let noRelease = ReminderOptions(reminder: notice, available: nil)
+    precondition(noRelease.subviews.count == 1 && !options.skip.isEnabled)
+    for button in [options.weekly, options.skip] {
+        precondition(options.bounds.contains(button.frame) && button.intrinsicContentSize.width <= button.frame.width)
+    }
+    precondition(!options.skip.frame.intersects(options.weekly.frame))
+    options.weekly.performClick(nil)
+    precondition(notice.enabled && options.skip.isEnabled && notice.due(at: now))
+    notice.checked(at: now, available: 49)
+    precondition(notice.notice(current: 48) == 49 && notice.notice(current: 49) == nil)
+    precondition(!notice.due(at: now.addingTimeInterval(UpdateReminder.week - 1)))
+    precondition(notice.due(at: now.addingTimeInterval(UpdateReminder.week)))
+    precondition(notice.due(at: now.addingTimeInterval(-1)))
+    options.skip.performClick(nil)
+    precondition(notice.skipped == 49 && notice.notice(current: 48) == nil)
+    notice.checked(at: now, available: 50)
+    precondition(notice.notice(current: 48) == 50)
+    notice.attempted(at: now.addingTimeInterval(UpdateReminder.week))
+    precondition(notice.notice(current: 48) == 50 && !notice.due(at: now.addingTimeInterval(UpdateReminder.week)))
+    let retry = now.addingTimeInterval(UpdateReminder.week + UpdateReminder.failureDelay)
+    precondition(!notice.due(at: retry.addingTimeInterval(-1)) && notice.due(at: retry))
+    precondition(defaults.object(forKey: "checkedAt") as? Date == now)
+    notice.checked(at: now, available: nil)
+    precondition(defaults.object(forKey: "attemptedAt") == nil)
+    precondition(notice.notice(current: 48) == nil)
+    options.weekly.performClick(nil)
+    precondition(!notice.enabled && !options.skip.isEnabled && notice.skipped == 0)
+    precondition(defaults.object(forKey: "checkedAt") == nil && defaults.object(forKey: "availableBuild") == nil)
+    print("Weekly opt-in, skip, expiry and opt-out passed")
+}
+
+@MainActor
+private func testRuntimeGuards() {
+    var pause = Suspension()
+    pause.pause(.session)
+    pause.pause(.system)
+    precondition(!pause.resume(.session))
+    precondition(!pause.resume(.session))
+    precondition(pause.resume(.system))
+    let folder = URL(fileURLWithPath: ".build").appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var lease = InstanceLease(in: folder)
+    precondition(lease != nil && InstanceLease(in: folder) == nil)
+    lease = nil
+    precondition(InstanceLease(in: folder) != nil)
+    print("Overlapping sleep and session pauses, duplicate lease passed")
 }

@@ -59,7 +59,8 @@ extension Controller {
         }
         let model = ReceiverProfile.configured(defaults)?.title ?? tr("选择接收器", "Select receiver")
         let access = DisplayAccess()
-        let label = enabled || testing ? model : (shortcut.current?.title ?? "macOS")
+        let keyboard = shortcut.current?.title ?? (fn.listening ? tr("Fn 监听中", "Fn listening") : "macOS")
+        let label = enabled || testing ? model : keyboard
         menu.addItem(header(model: active ? label : "", message: menuStatus(access)))
         menu.addItem(.separator())
         add(tr("启用语音控制", "Enable voice control"), "power", #selector(toggleMaster), active)

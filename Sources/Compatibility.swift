@@ -52,7 +52,7 @@ struct SetupCheck {
     }
     private var triggerRow: Row {
         let title = tr("触发方式", "Triggers")
-        if invalidKey { return Row(.review, title, tr("应用快捷键无效。请重新录入或移除。", "Record or remove the invalid app shortcut.")) }
+        if invalidKey { return Row(.review, title, tr("快捷键无效。请检查应用规则与全局快捷键。", "Invalid shortcut. Check App rules and General.")) }
         if let keyWarning { return Row(.review, title, keyWarning) }
         if fnConflict { return Row(.review, title, tr("双击 Fn 被占用或不可用。检查键盘设置或改用快捷键。", "Double Fn unavailable. Check Keyboard settings or use a shortcut.")) }
         if triggers.isEmpty { return Row(.review, title, tr("请在「常用」中启用至少一种触发方式。", "Enable a trigger in General.")) }
@@ -126,7 +126,8 @@ extension Controller {
             }
         }
 
-        let key = configuredShortcut(for: id)
+        let selection = shortcutSelection(for: id)
+        let key = selection.key
         let system = SystemShortcuts.current
         let warning = key?.conflict(in: system)?.message ??
             (id == NativeApp.codex.rawValue && key?.codexMatch() == .conflict ? Shortcut.Conflict.codexCustom.message : nil)
@@ -136,7 +137,7 @@ extension Controller {
         return SetupCheck(target: target, accessible: AXIsProcessTrusted(),
             triggers: TriggerSummary(fn: fnEnabled, receiver: enabled, shortcut: key?.title, panel: panelShown),
             fnConflict: fnEnabled && FnShortcut.binding != .free,
-            invalidKey: appShortcuts[id] != nil && key == nil,
+            invalidKey: selection.invalid,
             receiver: device, route: profile.route, finish: profile.summary(trial: trial),
             defaultBinding: !native || (CodexBinding.usesDefault && !system.contains(2, [.command, .shift])),
             plainReturn: send ? (system.contains(36, []) ? .binding : CodexBinding.plainCheck()) : nil,

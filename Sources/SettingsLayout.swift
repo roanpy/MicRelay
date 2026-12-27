@@ -35,6 +35,14 @@ enum SettingsPage: Int, CaseIterable {
 enum SettingsGrid {
     static let page = NSRect(x: 200, y: 56, width: 440, height: 424)
     static let window = NSRect(x: 0, y: 0, width: page.maxX + 24, height: page.maxY + 106)
+    // Header actions share a trailing edge. Footer buttons use one size,
+    // regardless of language or the page currently selected.
+    static let headerAction = NSRect(x: page.maxX - 138, y: page.maxY + 54, width: 138, height: 32)
+    static func footerAction(_ index: Int? = nil) -> NSRect {
+        let width: CGFloat = 118
+        let x = index.map { page.minX + CGFloat($0) * (width + 10) } ?? page.maxX - width
+        return NSRect(x: x, y: 12, width: width, height: 32)
+    }
     static let inset: CGFloat = 16
     static let trailing = page.width - inset
     static let controlWidth: CGFloat = 212
@@ -125,8 +133,14 @@ final class SettingsSidebar: NSView {
     }
 
     init(owner: Controller, height: CGFloat) {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        subtitle = NSTextField(labelWithString: version.map { $0 + "  ·  Beta" } ?? tr("语音控制", "Voice control"))
+        #if SMOKE_TEST
+        let info = NSDictionary(contentsOfFile: "Info.plist") as? [String:Any]
+        #else
+        let info = Bundle.main.infoDictionary
+        #endif
+        let version = info?["CFBundleShortVersionString"] as? String
+        let build = info?["CFBundleVersion"] as? String
+        subtitle = NSTextField(labelWithString: version.map { $0 + "  ·  Beta " + (build ?? "") } ?? tr("语音控制", "Voice control"))
         super.init(frame: NSRect(x: 0, y: 0, width: 170, height: height))
         icon.imageScaling = .scaleProportionallyUpOrDown
         addSubview(icon)
@@ -154,7 +168,7 @@ final class SettingsSidebar: NSView {
             addSubview(button)
         }
         for (button, title, symbol, action) in [
-            (updates, tr("检查更新…", "Check for updates…"), "arrow.down.circle", #selector(Preferences.checkUpdates)),
+            (updates, tr("检查更新", "Check for updates"), "arrow.down.circle", #selector(Preferences.checkUpdates)),
             (help, tr("使用帮助", "Help"), "questionmark.circle", #selector(Controller.help)),
             (quit, tr("退出 MicRelay", "Quit MicRelay"), "power", #selector(Controller.quit))
         ] {

@@ -1,5 +1,76 @@
 # MicRelay 跨应用操作与验收计划
 
+## Build 50
+
+**操作与设备 → 听写收音 / Controls → Input policy**
+
+| 模式 / Mode | 触发时的选择 / At dictation start |
+| --- | --- |
+| 跟随系统 / Follow system | 默认。沿用系统输入，包括耳机。 / Default. Keep the current input, including a headset. |
+| 按触发方式 / By trigger | DJI 短按用接收器。Fn、快捷键和浮窗用内置麦克风。 / DJI uses the receiver. Fn, shortcut and floating control use the built-in input. |
+| 优先 DJI / Prefer DJI | 优先选可识别的 DJI USB 输入。找不到时选内置麦克风。 / Use a recognized DJI USB input, otherwise use the built-in input. |
+| 仅用内置麦克风 / Built-in only | 所有触发方式均选内置麦克风。 / Select the built-in input for every trigger. |
+
+**发射器换设备时**　接收器仍在线，Mac 可能继续显示 DJI。推荐「按触发方式」，用 Fn 在电脑上开始。不要通过静音时长猜测断连。浮窗短暂显示系统输入类别，不能证明目标应用正在用这支麦克风。可通过接收器指示灯或 [DJI Mimo](https://support.dji.com/help/content?customId=01700043678&spaceId=17) 核对无线连接。
+
+**切换边界**　首次选择非默认模式需确认。只在确认了开始操作和原输入框时切换，不在停止、倒计时或重连时改动。系统听写需要明确的开始菜单项，非默认模式禁用无法区分启停的 Fn 模拟。目标输入不唯一、Mac 没有内置麦克风且策略需要它、切换被拒绝或未能确认时，取消启动。设备切换后若焦点变化，即便启动取消，系统输入也可能已改变。恢复「跟随系统」只停止后续切换，需在系统声音设置恢复之前的输入。
+
+**识别与验证**　读取 Core Audio 的设备类型、可用性及元数据。泛用的 Wireless Mic Rx 名称还要匹配 DJI 厂商信息。未识别的型号请用跟随系统并手动选择。实测时先启用「仅测试启停」，分别用耳机、DJI 与内置麦克风验证。模拟发射器切走但接收器仍在线，按 Fn 应选内置输入。再在录音时切换系统输入，确认本轮只停不发。
+
+**Limits.** A USB receiver may remain visible when the transmitter switches devices. Use By trigger and double Fn on the Mac. The brief indicator reports the macOS input category. The receiving app may use its own input. A generic Wireless Mic Rx name also requires DJI manufacturer metadata. For unidentified hardware, use Follow system and select the mic in Sound settings. Other modes require confirmation and an explicit start control. An ambiguous input, missing required mic, denied change or failed readback cancels startup. A system-wide change may persist even if the app loses focus. Switching back to Follow system stops future changes. Restore the previous input in macOS Sound settings.
+
+## Build 49
+
+目标是让异常情况下的结果可预测。只要不能确认发送条件，就把文字留在原处。以下保护在 Build 50 中继续生效。
+
+- **提交前**　Esc 停止后，字数和原输入框的内容变更计数都要保持稳定。收到等长改写通知也会重新计时。进入确认倒计时后再收到变更通知，直接取消本轮提交。无法注册通知时仅停止。发送和插队仍然互斥，最多请求一次。
+- **设备变更**　检测到默认输入切换，或本轮用到的 DJI 接收器断开，本轮不再自动提交。恢复连接不会补发。若仍在录音且原输入框还在，可以再触发停止。否则请在目标应用内停止。
+- **恢复监听**　双击 Fn 被占用、配置无法确认或监听注册失败时，依次等待 1、3、8、20、45 秒重新检查，关闭后取消。只恢复监听，不补做按键。睡眠和用户会话切换重叠时，两者都恢复才继续。新副本无法获得实例锁时退出，保留原进程。
+- **更新**　每周检查默认关闭。成功后七天内不自动查询。若已开始的自动检查失败或取消，至少一小时后再打开设置才有机会重查，保留上次提示。手动检查随时可用。旧版本号即使构建号更高也不会被推荐。最高可用构建号重复时暂停推荐。
+- **真机验收**　分别用 Fn 和 DJI 检查仅启停、普通发送、忙时插队。再测倒计时换设备、断开重连、切换窗口和已有草稿，均不得自动提交。若原应用静默改写或在同一输入框切换对话，辅助功能可能无法识别，敏感内容请手动发送。
+
+**Build 49.** A value-change notification restarts the stability check even when the character count stays the same. During review it cancels submission. If monitoring cannot start, review the draft manually. A detected change of default input or loss of the active receiver disarms this session even after reconnection. Fn recovery retries only registration and never replays the gesture. Sleep and user switching must both end before resuming. A second copy that cannot acquire the lock exits. Optional update checks run on opening Settings, after seven days on success or at least one hour after a failed or cancelled attempt. Manual checks remain available. Verify both triggers on hardware for stop, send and steer. Test draft protection, device changes, reconnects and focus loss separately.
+
+## Build 48
+
+- **听写与菜单**　已确认录音时打开菜单，本轮改为仅停止。关闭菜单后若仍是原输入框，可用原按键停止。不会恢复本轮自动发送。打开设置、切应用、权限失效或操作已进入停止或核对阶段时，请回原窗口确认状态。已发出的请求无法撤销。
+- **授权与 Fn**　在「权限与检查」打开系统授权页后，最多检查两分钟。切换到系统设置不会因重新配置接收器而中断检查。辅助功能用于控制目标输入框，输入监控只用于 DJI。设置获得焦点时暂停监听，回到目标应用后重新核对。收到过双击只表示本次启动识别过手势，不代表发送成功。
+- **检查更新**　在检查结果中勾选「打开设置时每周检查 GitHub 更新」。默认关闭。启用后每七天至多在新打开的设置窗口里自动查询一次，侧栏提示可用版本。可以跳过当前版本的提醒，仍可手动检查、下载并校验。若取消或网络失败，随时可以手动检查。关闭选项会清除提醒记录。
+- **真机验收**　分别用 Fn 和 DJI 验证启停、普通发送及忙时插队。增加录音时打开菜单、关闭后再按，只停不发的测试。已有草稿必须保留。切换应用后先检查原窗口，禁止自动重试。
+
+**Build 48.** Opening the menu disarms submission for the current recording. After closing the menu, repeat the trigger to stop if the original editor is still tracked. Switching apps or opening Settings can end tracking. Check the original window before acting again. The permissions page distinguishes a configured shortcut from a detected gesture. To opt in to weekly checks, use the checkbox in the update result. A newly opened Settings window can check GitHub once every seven days. The sidebar displays a notice. Skipping that build leaves manual checks available. Disabling reminders clears the local check history. Verify both triggers on hardware, including stop-only after opening the menu and protection of existing drafts.
+
+## Build 47
+
+「设置 → 检查更新」仅在点按时查询最近 30 条公开发布，忽略旧 1.x、草稿和不高于当前构建的 Beta。Build 47 起，发现可用新版后有两种选择。
+
+- **下载并校验**。先比对同名 .sha256 文件和 GitHub API 摘要，再计算 DMG 的 SHA-256。只允许该项目的发布链接和 GitHub 发布文件服务器。安装包上限 32 MiB。可取消下载。验证通过后保存到“下载”，同名文件另存副本。首次保存时系统可能询问访问下载文件夹的权限。
+- **GitHub 发布页**。用浏览器查看更新说明或手动下载。自行下载时按发布页说明核验。校验不一致请停止安装。网络不通或没有可用更新时仍可查看发布记录。
+
+两种方式都需要手动安装。退出旧版、保留备份，再替换应用。下载校验无法替代 Apple 公证。DJI 按键的「开始计数」只检测短按次数。「测试听写」则验证启停并暂时禁止发送。
+
+**Settings → Check for updates** checks recent public 0.x betas on demand. Choose **Download & verify** to compare the checksum file, API digest and package SHA-256. The app saves verified DMGs up to 32 MiB in Downloads, keeps existing files and shows the result in Finder. You can cancel during transfer. Choose **GitHub Releases** to read notes or download manually. Verify browser downloads yourself. Stop if the checksum differs. Quit and back up the old copy before installing manually. The beta is not notarized by Apple.
+
+## Build 46 · 应用规则与恢复
+
+在「应用规则」选定应用，标题下方会显示它在哪种情况下生效、使用哪一类组合键以及停止后的处理方式。设置窗口获得焦点时，触发键仍暂停。检查真实可用性请用「兼容性自检」，再到目标窗口空输入框试用。
+
+| 需要做什么 | 选择 | 保留什么 |
+| --- | --- | --- |
+| 取消某个应用的专属按键 | 快捷键旁的「恢复全局」，或录入时按 Delete | 应用听写方式、固定目标和发送偏好。没有全局组合键时，不会自动分配新键 |
+| 放弃本次快捷键录入 | Esc | 所有原有值 |
+| 重置整个应用规则 | 「移除规则」 | 清除该应用的方式和组合键，保留全局设置与本机发送偏好。Codex 恢复默认原生方式时，原有自动发送偏好也会重新生效 |
+| 固定的应用被停用 | 在「应用规则」重新启用，或到「操作与设备」改为跟随前台 | 固定目标仍在列表里。移除规则不会自行改为控制其他前台窗口 |
+
+**维护边界**
+
+- 应用标识和方式由 `AppRuleStore` 与 `RuleFile` 共用校验，界面新增和导入合并均限制 100 条。单项修改保留无关条目，遇到无法识别的规则停用对应应用。整个表不可读取时保留原值并暂停相关功能，先核对配置来源，勿删除整个偏好域。
+- `ShortcutSelection` 区分未设置、全局、专属与不可读状态。损坏的快捷键不会回落到另一组按键。显示、注册和自检使用同一选择逻辑。显示文案不能授权发送。
+- `LocalSubmission` 只接受布尔值开启提交，忙时模式异常按手动处理。旧版已开启自动发送但没有提交时机时沿用旧行为，已有时机字段无法解析则需再次确认。没有新增偏好键，保留 MicRelay/1、MicRelay/2 与旧版读写方式。
+- 新应用优先使用现有系统听写或手动按钮适配。只有出现无法用现有模式表达的动作，且有可重复的启停、失焦和防误发测试，才新增适配器。本版不扩大发送范围。
+
+**App rules and recovery** — Select an app to see when its rule applies. **Use global** removes only its shortcut override. Esc cancels recording a shortcut. **Remove rule** also resets the dictation mode. Returning Codex to its native default can reactivate your saved auto-send preference. A disabled pinned target remains editable and never silently switches to the frontmost app. Invalid shortcut overrides stay inactive. Test in an empty editor after making changes.
+
 ## Build 45
 
 图标母版位于 `Resources/MintMic.png`。`./build.sh` 和测试均从同一文件生成 Finder、Dock 和应用内部的小图。状态栏模板由 `MicMark.drawMenuMic` 绘制，动态帧共用 `MenuPulse.frames`。设置与浮窗截图来自隔离的 AppKit 控件。执行 `./Tools/preview.sh`，核对 `.build/previews` 和 `.build/brand` 的语言、示例状态、隐私和小尺寸辨识度后，选择需要的图加入 `docs/previews`。
@@ -11,11 +82,11 @@ The build and tests share a single master image. The menu animation uses the sam
 1. 在「权限与检查」查看授权。辅助功能用于操作原输入框，输入监控只用于 DJI 按键。点对应的「打开设置」，在 macOS 中允许 MicRelay。找不到应用时，可把小卡片上的图标拖到授权列表。系统拒绝拖放时，点卡片在访达显示当前副本，再用系统的「＋」选择它。若开关已开却无效，先确认是否旧副本。重新添加后回到应用检查，必要时重新打开。测试中需先结束测试。
 2. 快捷键检查会比对 macOS 已启用的系统快捷键、双击 Fn 的键盘设置及 Codex 自定义组合键。选「Codex → 查看详情」核对听写、回车和组合键插队，再到「应用规则」查看实际行为。其他应用可用「兼容性自检」。某些全局监听器和应用内部快捷键不在系统列表，注册成功也需通过空输入框验证。录入冲突会保留旧值。检查不触发快捷键或发送。
 3. 菜单栏中的单色开关独立保存。识别到录音状态后显示三条声波，停录、失焦或测试结束后恢复待机。声波仅表示状态，不采集音量。只收到启动请求时不显示录音动画。
-4. 「检查更新」读取 [GitHub Releases](https://github.com/roanpy/MicRelay/releases) 最近 30 条公开记录。仅接受本仓库符合 `v0.x.y-beta.N` 格式、构建号较高且版本不降低的 Beta。安装包需有对应的 SHA-256 文件和摘要。应用不验证下载到本机的文件内容，请自行比对。退出旧版，保留一份可恢复副本，再将校验过的应用拖入应用程序文件夹。若需回退，先退出新版，再放回旧版。两版共用偏好设置，切勿同时启动。
+4. 「检查更新」读取 [GitHub Releases](https://github.com/roanpy/MicRelay/releases) 最近 30 条公开记录。仅接受本仓库符合 `v0.x.y-beta.N` 格式、构建号较高且版本不降低的 Beta。安装包需有对应的 SHA-256 文件和摘要。Build 44 至 46 由浏览器下载，请自行比对。退出旧版，保留一份可恢复副本，再将校验过的应用拖入应用程序文件夹。若需回退，先退出新版，再放回旧版。两版共用偏好设置，切勿同时启动。
 
 **Access & keys** shows permissions, shortcut conflicts and the Codex setup. Use **Open settings**, add the running copy by dragging it or using the system + button, then enable it yourself. Return to recheck. Some app-specific shortcuts and third-party monitors cannot be detected. Verify start and stop in an empty editor before enabling submission. Menu bar waves show confirmed dictation state without sampling audio.
 
-**Check for updates** queries the 30 most recent public GitHub releases on demand. Only newer 0.x beta builds qualify. The browser downloads the DMG. Compare its SHA-256 yourself before installing. Quit the old app and keep a backup. Restore that copy to roll back.
+**Check for updates** queries the 30 most recent public GitHub releases on demand. Only newer 0.x beta builds qualify. Builds 44–46 rely on the browser to download the DMG. Verify SHA-256 yourself before installing. Quit the old app and keep a backup. Restore that copy to roll back.
 
 ## Build 43
 

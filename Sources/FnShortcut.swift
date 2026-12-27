@@ -3,8 +3,19 @@ import Carbon
 
 @MainActor
 final class FnShortcut {
+    private let readBinding: () -> FnBinding
+    init(readBinding: (() -> FnBinding)? = nil) {
+        self.readBinding = readBinding ?? { FnShortcut.binding }
+    }
+
     private var monitor: Any?
+    private var retry: DispatchWorkItem?
+    static let delays: [TimeInterval] = [1, 3, 8, 20, 45]
     private var pair = FnPair()
+    private var generation: UInt = 0
+    private(set) var registrationFailed = false
+    private(set) var receivedPair = false
+    var listening: Bool { monitor != nil }
 
     // Read only. Unknown preferences never enable a global gesture.
     struct Configuration {
@@ -33,6 +44,9 @@ final class FnShortcut {
     static var nativeDoubleFn: Bool { configuration.nativeDoubleFn }
 
     func stop() {
+        retry?.cancel()
+        retry = nil
+        generation &+= 1
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         pair = FnPair()
@@ -40,23 +54,44 @@ final class FnShortcut {
 
     func reset() { pair = FnPair() }
 
-    func start(_ action: @escaping () -> Void) {
+    // Only re-register the passive monitor. Never replay a prior gesture.
+    func start(attempt: Int = 0, recover: @escaping (Int) -> Void, action: @escaping () -> Void) {
         stop()
-        guard Self.binding == .free else { return }
+        guard readBinding() == .free else { schedule(attempt, recover); return }
+        let current = generation
         monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.generation == current, self.listening else { return }
                 let flags = event.modifierFlags
                 let other = !flags.intersection([.control, .shift, .command, .option]).isEmpty
                 let keys = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
                 if self.pair.observe(fn: event.keyCode == 63, pressed: flags.contains(.function),
                                      modified: other, time: event.timestamp, keys: keys,
                                      receivedAt: ProcessInfo.processInfo.systemUptime) {
-                    guard Self.binding == .free else { self.stop(); return }
+                    guard self.readBinding() == .free else {
+                        self.stop()
+                        self.schedule(0, recover)
+                        return
+                    }
+                    self.receivedPair = true
                     action()
                 }
             }
         }
+        registrationFailed = monitor == nil
+        if registrationFailed { schedule(attempt, recover) }
+    }
+
+    private func schedule(_ attempt: Int, _ recover: @escaping (Int) -> Void) {
+        guard Self.delays.indices.contains(attempt) else { return }
+        let current = generation
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == current, !self.listening else { return }
+            self.retry = nil
+            recover(attempt + 1)
+        }
+        retry = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.delays[attempt], execute: task)
     }
 }
 

@@ -1,7 +1,8 @@
 import Cocoa
 
 extension Dictation {
-    func systemDictation(_ focus: Focus, startOnly: Bool, menuOnly: Bool) -> TriggerResult {
+    func systemDictation(_ focus: Focus, startOnly: Bool, menuOnly: Bool,
+                         prepareInput: (() async -> String?)?, allowed: () -> Bool) async -> TriggerResult {
         let blocked = TriggerResult.rejected(tr("请检查编辑菜单中的听写", "Check Edit → Dictation"))
         if let bar = element(AXUIElementCreateApplication(focus.pid), kAXMenuBarAttribute) {
             #if FLOW_TEST
@@ -26,6 +27,11 @@ extension Dictation {
                 case .missing: break
                 case .item(let index, let command):
                     let item = entries[index]
+                    if command == .start, let prepareInput {
+                        guard allowed(), Focus.current() == focus, attr(item, kAXEnabledAttribute) as? Bool == true else { return blocked }
+                        if let error = await prepareInput() { return .rejected(error) }
+                        guard allowed() else { return blocked }
+                    }
                     guard attr(item, kAXEnabledAttribute) as? Bool == true,
                           attr(item, kAXTitleAttribute) as? String == labels[index],
                           focus.acceptsDictation, VoiceTarget.front?.processIdentifier == focus.pid,
@@ -43,7 +49,7 @@ extension Dictation {
         return blocked
         #else
         // A toggle cannot guarantee a start when recalling a fixed target.
-        guard !startOnly else { return blocked }
+        guard !startOnly, prepareInput == nil else { return blocked }
         // Never feed our own Fn listener or simulate a remapped system shortcut.
         guard FnShortcut.nativeDoubleFn else { return .rejected(tr("请从编辑菜单启动听写", "Use Edit → Dictation")) }
         guard Focus.current() == focus else { return .rejected(tr("焦点变化，已取消", "Focus changed · Canceled")) }

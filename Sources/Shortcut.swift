@@ -28,6 +28,7 @@ struct Shortcut: Equatable {
     init?(values: Any?) {
         guard let values = values as? [Int], values.count == 2,
               let c = UInt16(exactly: values[0]), let f = UInt(exactly: values[1]) else { return nil }
+        guard f & ~Self.modifiers.rawValue == 0 else { return nil }
         self.init(code: c, flags: .init(rawValue: f))
     }
 
@@ -165,24 +166,49 @@ final class GlobalShortcut {
 
 enum InputDevice {
     static var name: String { currentName ?? tr("无默认输入", "No default input") }
-    static var currentName: String? {
+    static var currentID: AudioDeviceID? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
               device != kAudioObjectUnknown else { return nil }
-        address.mSelector = kAudioObjectPropertyName
-        var value: Unmanaged<CFString>?
-        size = UInt32(MemoryLayout.size(ofValue: value))
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr,
-              let value else { return nil }
-        return value.takeRetainedValue() as String
+        return device
+    }
+
+    static var currentName: String? {
+        guard let device = currentID else { return nil }
+        return text(device, kAudioObjectPropertyName)
+    }
+}
+
+/// One resolution for registration, settings and diagnostics. Invalid overrides
+/// are distinct from absence, including when the dictionary itself is damaged.
+struct ShortcutSelection {
+    enum Source { case global, app, unreadable }
+    let source: Source
+    let key: Shortcut?
+    let invalid: Bool
+
+    init(_ defaults: UserDefaults, id: String) {
+        let table = defaults.object(forKey: "appShortcuts")
+        if let table, !(table is [String: Any]) {
+            source = .unreadable
+            key = nil
+            invalid = true
+            return
+        }
+        let local = (table as? [String: Any])?[id]
+        source = local == nil ? .global : .app
+        let stored = local ?? defaults.object(forKey: "shortcut")
+        key = Shortcut(values: stored)
+        invalid = stored != nil && key == nil
     }
 }
 
 extension Controller {
     var appShortcuts: [String: Any] { defaults.dictionary(forKey: "appShortcuts") ?? [:] }
+    func shortcutSelection(for id: String) -> ShortcutSelection { ShortcutSelection(defaults, id: id) }
     func appShortcut(_ id: String) -> Shortcut? { Shortcut(values: appShortcuts[id]) }
 
     // Exactly one trigger is registered. A malformed override must never
@@ -192,19 +218,19 @@ extension Controller {
         return configuredShortcut(for: id)
     }
     func configuredShortcut(for id: String) -> Shortcut? {
-        if let saved = appShortcuts[id] { return Shortcut(values: saved) }
-        return Shortcut(defaults)
+        shortcutSelection(for: id).key
     }
     /// Report the actual rejected check. Never unregister the old shortcut
     /// or mutate preferences until the new one has been accepted.
     @discardableResult
     func setShortcut(_ key: Shortcut?, for id: String? = nil) -> Shortcut.Conflict? {
-        if let id, !Route.configurable(id) || (key != nil && route(for: id) == .disabled) { return .registration }
+        if let id, !Route.configurable(id) || shortcutSelection(for: id).source == .unreadable ||
+            (key != nil && route(for: id) == .disabled) { return .registration }
         if let key {
             let system = SystemShortcuts.current
             if let issue = key.conflict(in: system) { return issue }
             let codex = NativeApp.codex.rawValue
-            let applies = id == codex || (id == nil && appShortcuts[codex] == nil)
+            let applies = id == codex || (id == nil && shortcutSelection(for: codex).source == .global)
             if applies && key.codexMatch() == .conflict { return .codexCustom }
             guard active, !testing, !suspended, shortcut.replace(key, system: system) else { return .registration }
         }

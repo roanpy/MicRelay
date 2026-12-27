@@ -67,7 +67,10 @@ final class ManualRuleCard {
         let settings = offer || profile.route == .system
         useSystem.isHidden = !offer
         keyboard.isHidden = !settings
-        keyboard.frame.origin.x = offer ? Grid.inset : Grid.trailing - keyboard.frame.width
+        let bottom: CGFloat = category == nil ? 44 : Grid.second.minY
+        keyboard.frame = NSRect(x: offer ? Grid.inset : Grid.column, y: bottom + 12,
+                                width: offer ? Grid.column - Grid.inset - 12 : Grid.controlWidth, height: 32)
+        useSystem.frame.origin.y = bottom + 12
         useSystem.setAccessibilityLabel(useSystem.title + " · " + name)
         manualTitle.isHidden = false
         manualHint.isHidden = false
@@ -86,7 +89,7 @@ final class ManualRuleCard {
             advice.frame.origin.y = 59
             manualTitle.frame = NSRect(x: Grid.inset + 30, y: 154, width: Grid.textWidth - 166, height: 19)
         }
-        if settings { return Grid.second.minY }
+        if settings { return bottom }
         if profile.supportsBookmark || category != nil { return 48 }
         return 88
     }

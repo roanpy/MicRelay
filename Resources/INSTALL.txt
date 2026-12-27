@@ -1,52 +1,30 @@
-MicRelay 0.9.9 Beta · Build 45  ·  macOS 14+  ·  Apple Silicon / Intel
+macOS 14+  ·  Apple Silicon / Intel  ·  https://github.com/roanpy/MicRelay
 
-这是独立测试版，与旧版共用设置。请先备份，不要同时运行。
-Beta build. Shares preferences with earlier releases. Back up before switching.
-本版本使用临时签名，未经 Apple 公证。macOS 可能阻止打开。
-请先核对来源与下载页提供的 SHA-256。若系统拦截，建议审查源码后在本机构建。
-退出旧版并保留备份，将 MicRelay.app 拖入 Applications，推出磁盘映像后打开应用。
-无需 DJI，点悬浮窗主按钮或在设置里录入全局快捷键即可听写。听写需要辅助功能，DJI 按键还需输入监控。
-设置 → 权限与检查，按需打开系统设置。若列表中没有 MicRelay，拖入浮动卡片上的应用，或用「＋」添加。
-授权后返回重新检查。若旧项开关已开仍无效，移除旧项并添加当前副本，再点“重新打开应用”。
-菜单栏可切换单色图标。已确认听写时显示小声波，遵循系统“减少动态效果”。
-设置 → 检查更新，只在点按时查询 roanpy/MicRelay 的 GitHub Beta 发布。浏览器下载后请校验并手动安装。
-同页可检查全局快捷键、双击 Fn 和 Codex 的听写、发送、插队设置。不会自动改键。
-设置 → 应用规则 → 添加应用，选择已安装的应用，或浏览其他应用。
-点“兼容性自检”核对当前应用、快捷键与权限。不会发起听写或发送消息。
-普通应用请点“选用系统听写”。从“键盘设置”检查听写开关。文字需自行确认和发送。Antigravity 原生听写为实验功能，手动发送。
-在“应用规则”中选择 Codex 默认原生听写，设置自动发送、忙时行为和发送时机。已有草稿只停止。
-普通自动发送需在 Codex 中明确设置回车发送，且无按键冲突。设置不明时保留文字。
-首次找不到焦点时，先点入原对话输入框。若由程序恢复焦点，这一轮请手动发送。
-“已请求”表示已经操作一次。输入框清空不保证送达。结果不明先检查对话与队列，程序不会补发。
-“操作与设备”可查看最近 15 条内存记录并打开 DJI 提示音。跨来源触发仅尝试停止，不发送。
-在“常用”按提示设置。点“测试听写”后回到空输入框测试启停。点“结束测试”或退出后恢复原发送设置。
-测试中可右键悬浮窗，选择结束测试。请先核对原有自动发送设置。
-分组文件和“仅用编辑菜单”需要 Build 42 或更高版本。回退前请将此模式改为普通系统听写，导出旧格式规则。
-全新安装时 DJI 按键、双击 Fn 和自动提交默认关闭。升级后若系统要求，请重新授权。
-回退时退出应用并恢复原版本。卸载前先关闭登录启动，再退出和移走应用，并撤销授权。
+临时签名，未经 Apple 公证。macOS 可能阻止打开。
+Ad hoc signed, not notarized by Apple. macOS may block this app.
 
-Ad hoc signed. Not notarized by Apple. macOS may block this build.
-Verify the source and SHA-256 before installing. If blocked, review the source and build locally.
-Quit and back up any previous copy. Drag MicRelay.app to Applications, eject the image, then launch.
-Use the floating button or set a global shortcut without DJI. DJI control also requires Input Monitoring.
-In App rules, select native Codex to set auto-send, busy behavior and timing. Existing drafts stay manual.
-Normal auto-send needs explicit Enter-to-send in Codex and an unmodified Return key. If unverified, review the draft and send manually.
-If focus is missing, click the original chat editor. A recovered start requires manual sending.
-A request is attempted once. A cleared editor does not prove delivery. Check the chat and queue before resending.
-Controls shows up to 15 recent in-memory events and optional DJI sounds. Switching triggers can only request stop, never send.
-Follow General → Test dictation, then use an empty editor. End test or quit to restore your saved send settings.
-Right-click the floating control to end the test. Check your saved auto-send settings first.
-Grouped files and Edit menu only require Build 42 or later. Before rollback, switch these rules to macOS Dictation and export the older format.
-Dictation needs Accessibility. DJI control, double Fn and submission default to off.
-Open Settings → Access & keys. Drag the app from the helper or use + in System Settings, then enable it.
-Return to recheck. If needed, replace a stale entry with this copy and choose Relaunch app.
-Choose Monochrome menu icon in the menu bar. Recording waves respect Reduce Motion.
-Settings → Check for updates queries roanpy/MicRelay only on request. Verify and install the downloaded beta manually.
-Review global, double Fn and Codex shortcuts here. Checks never remap keys.
-Go to Settings → App rules → Add app. Select an installed app or browse for another.
-Choose “Check setup” to review the app, triggers and permissions without starting dictation or sending a message.
-Select “Use macOS Dictation” and check Keyboard settings. Review and send manually. Antigravity native dictation is experimental and never submits.
-You may need to grant permissions again after an update. To roll back, quit and restore your backup.
-To uninstall, disable launch at login, quit, remove the app and revoke its permissions.
+安装
+1. 在 GitHub 发布页核对来源。将 DMG 和同名 .sha256 文件放在同一目录，按发布页命令校验。校验失败请停止。
+2. 退出并备份旧版。将 MicRelay.app 拖入 Applications，推出磁盘映像后打开。新旧版共用设置，请先核对自动发送，避免同时运行两份。
+3. 设置 → 权限与检查。允许辅助功能。DJI 按键还需要输入监控。列表缺少应用时可拖入授权卡片中的当前副本，或用「＋」添加。授权后重新检查，必要时重新打开应用。
+4. 在「常用」选择触发方式。先选「测试听写」，点入空输入框，触发一次开始，再次触发停止。DJI 配对键每次只短按一下。结束测试或退出时会恢复已保存的发送设置。
 
-https://github.com/roanpy/MicRelay
+听写与收音
+默认跟随系统。若 DJI 发射器经常切到手机，在「操作与设备 → 听写收音」选「按触发方式」。双击 Fn、快捷键和悬浮按钮会选内置麦克风，DJI 短按会选接收器。Mac 需有相应输入。系统默认输入的变化会保留，也可能影响其他应用。接收器在线不代表发射器已连接。
+仅 Codex 默认原生听写规则支持可选自动发送或忙时插队。新安装默认手动发送。请从无附件的空框开始。已有草稿、焦点或设备变化时请手动检查。看到「已请求」时先核对对话和队列，避免重复。其他应用只手动发送。
+
+更新与回退
+设置 → 检查更新。可选择「下载并校验」或打开 GitHub 发布页，手动安装。每周提醒默认关闭。回退前请退出新版，恢复旧副本，重新检查授权和收音设置。卸载前关闭登录启动，退出应用并撤销权限。
+
+Installation
+1. Verify the GitHub release and run the published checksum command with both the DMG and .sha256 file in the same folder. Stop if verification fails.
+2. Quit and back up the previous app. Drag MicRelay.app to Applications, eject this image and launch one copy. Settings carry over. Check auto-send before dictating.
+3. In Settings → Access & keys, grant Accessibility. DJI buttons also need Input Monitoring. Drag the current copy from the helper or use + to add it. Recheck and relaunch if needed.
+4. In General, choose a trigger and select Test dictation. Focus an empty editor. Trigger once to start and again to stop. Use one short tap per DJI action. Ending the test or quitting restores your saved send settings.
+
+Input and sending
+Follow system is the default. In Controls → Input policy, choose By trigger to use the built-in mic for double Fn, shortcuts and the floating control, and the receiver for DJI presses. Both inputs must be available for both paths to work. The macOS input change persists and may affect other apps. A visible receiver does not prove the transmitter is linked.
+Only the default native Codex rule supports optional auto-send and steering. Fresh installs start in manual mode. Start in an empty editor without attachments. Review drafts and focus or device changes manually. Check the chat and queue before resending. Other apps require manual sending.
+
+Updates and rollback
+Settings → Check for updates offers Download & verify or GitHub Releases. Install manually. Weekly reminders are optional. To roll back, quit and restore the backup, then recheck permissions and input. Before uninstalling, disable launch at login, quit and revoke access.

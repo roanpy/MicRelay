@@ -93,6 +93,7 @@ extension Controller {
         let pid = app.processIdentifier
         let id = app.bundleIdentifier
         let initial = Dictation.input
+        let mode = microphoneMode
         let startOnly = recalled || (trial && !voice.observing)
         let autoSend = !trial && profile.submission?.enabled == true
         let started = ProcessInfo.processInfo.systemUptime
@@ -118,7 +119,7 @@ extension Controller {
                       self.rule(for: id) == profile.rule, self.route(for: id) == profile.route,
                       !autoSend || (!self.trial && self.profile(for: id).submission?.enabled == true)
                 else { return false }
-                return source != .receiver || (self.enabled && self.listening && self.receiver.connected && USBReceiver.hasPermission)
+                return source != .receiver || (self.enabled && self.listening && self.receiver.originalDeviceConnected && USBReceiver.hasPermission)
             }
             guard Dictation.input == initial, allowed() else { return invalid }
             let editor: Focus
@@ -128,9 +129,21 @@ extension Controller {
             }) { editor = recovered }
             else { return missing }
             guard editor.pid == pid, Dictation.input == initial else { return invalid }
+            // Stop paths do not prepare input, even when the physical trigger changed.
+            let prepare: (() async -> String?)?
+            if mode == .system || self.voice.observing {
+                prepare = nil
+            } else {
+                prepare = {
+                    await self.prepareMicrophone(mode, source: source) {
+                        allowed() && self.microphoneMode == mode && Dictation.input == initial &&
+                            (!self.needsLock || self.windowLock?.matches(editor) == true)
+                    }
+                }
+            }
             return await self.voice.trigger(target: pid, route: profile.route, autoSend: autoSend,
                 source: source, expected: editor, startOnly: startOnly || cold, recoveredFocus: cold,
-                rule: profile.rule) {
+                rule: profile.rule, prepareInput: prepare) {
                     allowed() && (!self.needsLock || self.windowLock?.matches(editor) == true)
                 }
         }, completion: completion)

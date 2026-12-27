@@ -1,5 +1,6 @@
 import Carbon
 import Cocoa
+import CoreAudio
 
 // Isolated defaults, native controls, no app navigation or event injection.
 @MainActor
@@ -13,6 +14,49 @@ func testQuickActions() {
         NSStatusBar.system.removeStatusItem(client.item)
     }
     let ui = Preferences(owner: client, app: nil)
+    // Recovery tests use an unavailable binding and cannot register a real monitor.
+    let blocked = FnShortcut(readBinding: { .occupied })
+    var attempts = [Int]()
+    blocked.start(recover: { _ in preconditionFailure("Stale retry") }, action: { preconditionFailure() })
+    blocked.stop()
+    blocked.start(recover: { attempts.append($0) }, action: { preconditionFailure("Replayed Fn") })
+    let end = ProcessInfo.processInfo.systemUptime + 4
+    while attempts.isEmpty && ProcessInfo.processInfo.systemUptime < end {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+    }
+    precondition(attempts == [1] && !blocked.listening)
+    blocked.stop()
+    let monitor = FnShortcut()
+    precondition(!monitor.listening && !monitor.receivedPair && !monitor.registrationFailed)
+    monitor.stop()
+    func state(_ enabled: Bool = true, access: Bool = true, failed: Bool = false,
+               listening: Bool = false, received: Bool = false) -> ShortcutReport.Row {
+        ShortcutReport.fnStatus(enabled: enabled, access: access, failed: failed, listening: listening, received: received)
+    }
+    precondition(state(false).level == .info && state().level == .info)
+    precondition(state(access: false, received: true).level == .review)
+    precondition(state(failed: true, received: true).level == .review)
+    precondition(state(listening: true).level == .matched && state(received: true).level == .info)
+    precondition(state(received: true).detail != state().detail)
+    let denied = DisplayAccess(ax: { false }, hid: { false })
+    let keyboard = DisplayAccess(ax: { true }, hid: { false })
+    let grantedAccess = DisplayAccess(ax: { true }, hid: { true })
+    let ready = AccessDashboard.guidance(grantedAccess, required: true)
+    for access in [denied, keyboard, grantedAccess] {
+        ui.showAccessStatus(access)
+        precondition(ui.pageDetail.intrinsicContentSize.width <= ui.pageDetail.frame.width)
+    }
+    precondition(AccessDashboard.guidance(keyboard, required: false) == ready)
+    precondition(AccessDashboard.guidance(keyboard, required: true) != ready)
+    precondition(AccessDashboard.guidance(denied, required: false) != ready)
+    client.watchPermission(input: false)
+    let initialWatch = client.permissionWatch
+    client.configure()
+    precondition(initialWatch?.isValid == true)
+    client.watchPermission(input: true)
+    precondition(initialWatch?.isValid == false)
+    client.stopPermissionWatch()
+    precondition(client.permissionWatch == nil)
     let fnUsed = FnShortcut.Configuration(usage: 0, entry: ["enabled": true,
         "value": ["type":"modifier", "parameters":[0x800000]]])
     precondition(fnUsed.nativeDoubleFn && fnUsed.binding == .occupied)
@@ -20,6 +64,7 @@ func testQuickActions() {
     precondition(!free.nativeDoubleFn && free.binding == .free)
     let missing = FnShortcut.Configuration(usage: nil, entry: nil)
     precondition(!missing.nativeDoubleFn && missing.binding == .unknown)
+    testRuleRecovery()
     testStartupFocus()
     testRunner(client)
     let check = testSetupCheck(client)
@@ -77,6 +122,7 @@ func testQuickActions() {
     ui.show(.general)
     // Trigger the real control on an isolated, initially disabled sound preference.
     ui.show(.actions)
+    testMicrophones(ui, client)
     precondition(ui.cues.accessibilityRole() == .button && ui.cues.accessibilitySubrole() == .switch)
     precondition(ui.cues.accessibilityPerformPress() && client.soundEnabled)
     precondition(ui.cues.accessibilityValue() as? Bool == true)
@@ -95,7 +141,7 @@ func testQuickActions() {
     // Shared rails across all pages, independent of host appearance.
     let switches = [ui.fn, ui.dji, ui.floating, ui.automatic, ui.login, ui.trial, ui.cues, ui.submit]
     let fields: [NSControl] = [ui.record, ui.appRecord, ui.route, ui.rule, ui.targetPicker,
-                               ui.pin, ui.receiver, ui.busy, ui.timing, ui.bookmarkButton]
+                               ui.pin, ui.receiver, ui.microphone, ui.busy, ui.timing, ui.bookmarkButton]
     for control in switches {
         precondition(control.frame.maxX == SettingsGrid.trailing)
     }
@@ -117,6 +163,15 @@ func testQuickActions() {
         occupied.append(rect)
     }
     precondition(dashboard.restart.action == #selector(Controller.relaunch))
+    precondition(ui.checkButton.frame == SettingsGrid.headerAction && dashboard.refreshButton.frame == ui.checkButton.frame)
+    precondition(dashboard.restart.frame == SettingsGrid.footerAction(0))
+    let footerButtons = ui.contentView!.subviews.compactMap { $0 as? NSButton }.filter { $0.frame.minY == 12 }
+    precondition(footerButtons.count == 4)
+    for button in footerButtons + dashboard.buttons + [ui.checkButton, dashboard.refreshButton, ui.sidebar.updates] {
+        precondition(button.intrinsicContentSize.width <= button.frame.width, button.title)
+    }
+    precondition(footerButtons.allSatisfy { $0.frame.size == SettingsGrid.footerAction().size })
+    precondition(!SettingsGrid.footerAction(1).intersects(SettingsGrid.footerAction()))
     let helper = GrantHelper(input: true, screen: nil)
     precondition(!helper.isVisible && helper.contentView?.subviews.first is AppDragTile)
     // Passive redraws must never substitute for an explicit recheck.
@@ -287,7 +342,7 @@ func testQuickActions() {
         try! renderThemes("testing", folder: folder)
         client.trial = false
         ui.show(.access)
-        dashboard.updatePermissions(DisplayAccess(ax: { true }, hid: { false }), required: true)
+        ui.showAccessStatus(DisplayAccess(ax: { true }, hid: { false }))
         try! renderThemes("access", folder: folder)
         let report = SetupSheet.content(ShortcutReport(owner: client).details, id: codex)
         for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
@@ -606,4 +661,152 @@ private func testShortcutChecks() {
     for failure in [CodexBinding.ReturnCheck.binding, .identity, .version, .settings] {
         precondition(ShortcutReport.returnRow(steer: true, result: failure, system: free).level == .review)
     }
+}
+
+@MainActor
+private func testRuleRecovery() {
+    let name = "MicRelay.recovery." + UUID().uuidString
+    let d = UserDefaults(suiteName: name)!
+    defer { d.removePersistentDomain(forName: name) }
+    let client = Controller(defaults: d)
+    defer {
+        client.shortcut.stop()
+        NSStatusBar.system.removeStatusItem(client.item)
+    }
+    let writer = "org.example.Writer"
+    let global = Shortcut(code: 1, flags: [.control, .option, .shift])!
+    let custom = Shortcut(code: 9, flags: [.control, .option, .shift])!
+    d.set(global.stored, forKey: "shortcut")
+    d.set([writer: "system"], forKey: "appRules")
+    d.set(writer, forKey: "fixedApp")
+    d.set([writer: [12]], forKey: "appShortcuts")
+    let ui = Preferences(owner: client, app: nil)
+    ui.show(.apps)
+    precondition(client.triggerShortcut(front: writer) == nil)
+    precondition(!ui.restoreKey.isHidden && ui.appRecord.title == tr("快捷键无效", "Invalid shortcut"))
+    precondition(ui.restoreKey.frame.maxX < ui.appRecord.frame.minX)
+    precondition(ui.restoreKey.intrinsicContentSize.width <= ui.restoreKey.frame.width)
+    precondition(ui.pageDetail.intrinsicContentSize.width <= ui.pageDetail.frame.width)
+    ui.restoreAppShortcut()
+    precondition(ui.restoreKey.isHidden && client.rule(for: writer) == .system)
+    precondition(client.triggerShortcut(front: writer) == global && ui.appRecord.title.contains(global.title))
+    d.set([writer: custom.stored], forKey: "appShortcuts")
+    ui.refresh()
+    if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
+            ui.appearance = NSAppearance(named: theme)
+            ui.exportRulesPreview(directory: folder, variant: "-shortcut" + suffix)
+        }
+        ui.appearance = nil
+    }
+    precondition(ui.manualCard.keyboard.frame.minX == SettingsGrid.column)
+    precondition(ui.pageDetail.stringValue.contains(tr("固定目标", "Pinned")))
+    d.set(NativeApp.codex.rawValue, forKey: "fixedApp")
+    ui.refresh()
+    precondition(ui.pageDetail.stringValue.contains(tr("已固定其他应用", "Another app")))
+    precondition(ui.pageDetail.intrinsicContentSize.width <= ui.pageDetail.frame.width)
+    d.set(writer, forKey: "fixedApp")
+    ui.refresh()
+    ui.beginAppRecording()
+    precondition(ui.restoreKey.isHidden && ui.capturingShortcut)
+    ui.capture(53, flags: [])
+    precondition(!ui.restoreKey.isHidden && client.triggerShortcut(front: writer) == custom)
+    ui.removeRule()
+    precondition(client.fixedID == writer && client.route(for: writer) == .disabled)
+    precondition(ui.application.selectedItem?.representedObject as? String == writer)
+    let reopened = Preferences(owner: client, app: nil)
+    reopened.show(.apps)
+    precondition(reopened.application.selectedItem?.representedObject as? String == writer)
+    reopened.enableSystem()
+    precondition(client.triggerShortcut(front: writer) == global)
+    d.set("malformed", forKey: "appShortcuts")
+    precondition(client.triggerShortcut(front: writer) == nil && client.setShortcut(nil, for: writer) != nil)
+    precondition(d.string(forKey: "appShortcuts") == "malformed")
+    d.removeObject(forKey: "appShortcuts")
+    d.set([12], forKey: "shortcut")
+    precondition(client.shortcutSelection(for: writer).invalid)
+    precondition(Shortcut(values: [1, Int(Shortcut.modifiers.rawValue) | 1]) == nil)
+    precondition(client.setupCheck(for: writer, lookup: { _ in nil }).invalidKey)
+    d.set(true, forKey: "submit")
+    d.set(true, forKey: "appRules")
+    precondition(!client.codexCanSubmit && client.route(for: writer) == .disabled)
+    d.set(true, forKey: "panelHidden")
+    d.set(62, forKey: "panelOpacity")
+    ui.show(.general)
+    precondition(!ui.automatic.isEnabled && !ui.opacity.isEnabled)
+    d.removeObject(forKey: "panelHidden")
+    ui.refresh()
+    precondition(ui.automatic.isEnabled && ui.opacity.integerValue == 62)
+}
+
+@MainActor
+private func testMicrophones(_ ui: Preferences, _ owner: Controller) {
+    let built = MicInput(id: 11, kind: .builtIn)
+    let dji = MicInput(id: 22, kind: .dji)
+    let unrelated = MicInput(id: 33, kind: .other)
+    let both = [unrelated, built, dji]
+    let usb = UInt32(kAudioDeviceTransportTypeUSB)
+    precondition(MicInput.classify(transport: usb, name: "Wireless Mic Rx", maker: "SZ DJI Technology") == .dji)
+    precondition(MicInput.classify(transport: usb, name: "Wireless Mic Rx", maker: "Other") == .other)
+    precondition(MicInput.classify(transport: usb, name: "DJI Mic Mini 2", maker: "") == .dji)
+    precondition(MicInput.classify(transport: kAudioDeviceTransportTypeVirtual, name: "DJI Mic", maker: "DJI") == .other)
+    precondition(MicInput.classify(transport: kAudioDeviceTransportTypeBuiltIn, name: "", maker: "") == .builtIn)
+    for trigger in [Trigger.fn, .shortcut, .receiver, .panel] {
+        precondition(MicrophoneMode.system.resolve(trigger, devices: []) == .unchanged)
+        precondition(MicrophoneMode.byTrigger.resolve(trigger, devices: both) == .select(trigger == .receiver ? 22 : 11))
+        precondition(MicrophoneMode.preferDJI.resolve(trigger, devices: both) == .select(22))
+        precondition(MicrophoneMode.preferDJI.resolve(trigger, devices: [unrelated,built]) == .select(11))
+        precondition(MicrophoneMode.builtIn.resolve(trigger, devices: both) == .select(11))
+        precondition(MicrophoneMode.builtIn.resolve(trigger, devices: [dji]) == .blocked(.noBuiltIn))
+    }
+    precondition(MicrophoneMode.byTrigger.resolve(.receiver, devices: [built]) == .blocked(.noDJI))
+    precondition(MicrophoneMode.preferDJI.resolve(.fn, devices: both + [dji]) == .blocked(.ambiguous))
+    precondition(MicrophoneMode.byTrigger.resolve(.fn, devices: [built, built]) == .blocked(.ambiguous))
+    precondition(ui.microphone.indexOfSelectedItem == 0 && owner.microphoneMode == .system)
+    precondition(ui.microphone.itemArray.count == MicrophoneMode.allCases.count)
+    precondition(ui.microphone.frame.minY > ui.receiver.frame.maxY)
+    precondition(ui.receiver.frame.minY > ui.test.frame.maxY && ui.test.frame.minY > ui.cues.frame.maxY)
+    for mode in MicrophoneMode.allCases {
+        owner.defaults.set(mode.rawValue, forKey: MicrophoneMode.key)
+        ui.refreshInputDevice()
+        precondition(ui.microphone.titleOfSelectedItem == mode.title && ui.microphone.toolTip == mode.detail)
+    }
+    ui.microphone.selectItem(at: 0)
+    ui.changeMicrophone()
+    precondition(owner.microphoneMode == .system && owner.defaults.object(forKey: MicrophoneMode.key) == nil)
+    owner.defaults.set("unsupported", forKey: MicrophoneMode.key)
+    precondition(owner.microphoneMode == .system)
+    owner.defaults.removeObject(forKey: MicrophoneMode.key)
+    runIsolated {
+        var id: UInt32? = 33
+        var writes: [UInt32] = []
+        var checks = 0
+        var devices = both
+        var router = MicrophoneRouter(devices: { devices }, current: { id },
+            select: { writes.append($0); return true }, pause: { checks += 1; if checks >= 2 { id = 11 } })
+        let follow = await router.prepare(.system, source: .fn, original: nil, allowed: { false })
+        precondition(follow == .unchanged && writes.isEmpty)
+        let canceled = await router.prepare(.byTrigger, source: .fn, original: 33, allowed: { false })
+        precondition(canceled == .blocked(.changed) && writes.isEmpty)
+        let stale = await router.prepare(.byTrigger, source: .fn, original: 22, allowed: { true })
+        precondition(stale == .blocked(.changed) && writes.isEmpty)
+        let result = await router.prepare(.byTrigger, source: .fn, original: 33, allowed: { true })
+        precondition(result == .select(11) && writes == [11] && checks == 3)
+        let repeated = await router.prepare(.builtIn, source: .receiver, original: 11, allowed: { true })
+        precondition(repeated == .select(11) && writes == [11])
+        router.pause = { id = 33 }
+        let changed = await router.prepare(.preferDJI, source: .fn, original: 11, allowed: { true })
+        precondition(changed == .blocked(.changed) && writes == [11,22])
+        router.pause = { id = 22; devices = [built] }
+        let lost = await router.prepare(.preferDJI, source: .fn, original: 33, allowed: { true })
+        precondition(lost == .blocked(.changed) && writes == [11,22,22])
+        checks = 0
+        router.pause = { checks += 1 }
+        let timeout = await router.prepare(.builtIn, source: .fn, original: 22, allowed: { true })
+        precondition(timeout == .blocked(.unavailable) && checks == 12 && writes == [11,22,22,11])
+        router.select = { _ in false }
+        let denied = await router.prepare(.builtIn, source: .fn, original: 22, allowed: { true })
+        precondition(denied == .blocked(.unavailable) && checks == 12)
+    }
+    print("Input policy, route selection, readback, interruption and timeout passed")
 }

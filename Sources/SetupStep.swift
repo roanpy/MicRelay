@@ -26,7 +26,7 @@ enum SetupStep: CaseIterable {
     var title: String {
         switch self {
         case .paused: return tr("恢复语音控制", "Resume control")
-        case .counter: return tr("结束按键计数", "End button test")
+        case .counter: return tr("结束计数", "Stop counting")
         case .endTrial: return tr("结束测试", "End test")
         case .accessibility: return tr("允许辅助功能…", "Accessibility…")
         case .target: return tr("重新选择窗口", "Choose window")

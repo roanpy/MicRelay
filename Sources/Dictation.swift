@@ -32,6 +32,11 @@ enum TriggerResult {
 
 @MainActor
 final class Dictation {
+    private let observeChanges: @MainActor (Focus) -> EditorChanges?
+    init(observeChanges: @escaping @MainActor (Focus) -> EditorChanges? = { EditorChanges($0) }) {
+        self.observeChanges = observeChanges
+    }
+
     private struct Session {
         let app: NativeApp
         let focus: Focus
@@ -55,9 +60,11 @@ final class Dictation {
         let focus: Focus
         let started: Double
         let escaped: Double
-        let reason: ManualReason?
+        var reason: ManualReason?
         var clicks: UInt32
         var gate: StopGate
+        var changes: EditorChanges?
+        var revision: UInt64 = 0
         var keys: UInt32
         var review: ReviewGate?
         var send: AXUIElement?
@@ -160,6 +167,32 @@ final class Dictation {
         if observed.reason == nil { self.observed?.reason = .recovered }
         return .waiting
     }
+    // A menu is an interruption. Retain ONLY an already confirmed recording
+    // in its original editor, never a start, review, stop or receipt.
+    func preserveStopAfterMenu() -> Bool {
+        guard !stopping, observed?.confirmed == true, AXIsProcessTrusted(),
+              retainsFocus, observed?.focus.plainWindow == true else { return false }
+        if observed?.reason == nil { observed?.reason = .menu }
+        return true
+    }
+
+    // The original trigger can still stop. Never revive a review or retry
+    // a submission when the input route or physical receiver returns.
+    @discardableResult
+    func disarmForDeviceChange() -> Bool {
+        if observed != nil {
+            if observed?.reason == nil { observed?.reason = .device }
+            return true
+        }
+        guard var task = pending, task.gate.submit else { return false }
+        task.reason = .device
+        task.gate = StopGate(submit: false)
+        task.review = nil
+        task.changes = nil
+        pending = task
+        return true
+    }
+
     var retainsFocus: Bool { trackingFocus() == .matched }
     func activeState() -> PanelState? {
         guard let observed, AXIsProcessTrusted(), retainsFocus,
@@ -204,8 +237,14 @@ final class Dictation {
         let snapshot = Self.input
         let block = reason ?? baseline?.interference(at:snapshot, completing:source)
         let allow = baseline != nil && block == nil && strict && now-start >= 0.8 && now-start < 300
-        pending = Pending(focus: focus, started: start, escaped: now, reason: block,
-                          clicks: snapshot.clicks, gate: StopGate(submit: allow), keys: snapshot.keys)
+        let changes = allow ? observeChanges(focus) : nil
+        let failure: ManualReason? = allow && changes == nil ? .unobservable : block
+        guard focus.sameCodex, focus.recordingToolbar, Self.input == snapshot else {
+            return .rejected(tr("状态已变，请手动停止", "State changed · Stop manually"))
+        }
+        pending = Pending(focus: focus, started: start, escaped: now, reason: failure,
+                          clicks: snapshot.clicks, gate: StopGate(submit: changes != nil),
+                          changes: changes, keys: snapshot.keys)
         observed = nil
         for key in keys { key.postToPid(focus.pid) }
         return .requested(tr("Esc · 正在确认停止", "Esc · Checking stop"))
@@ -242,6 +281,12 @@ final class Dictation {
         func fail(_ message: String) -> TriggerResult {
             pending = nil
             return .rejected(message)
+        }
+        if let changes = task.changes, changes.revision != task.revision {
+            // Even an equal-length correction restarts the quiet period.
+            // A review already shown to the user must never be re-armed.
+            guard task.review == nil else { return fail(tr("转写已变，未发送", "Transcript changed · Not sent")) }
+            task.revision = changes.revision
         }
         let keys = SessionInputSource.counterForEventType(.hidSystemState, eventType: .keyDown)
         let intact = AXIsProcessTrusted() && task.clicks == Self.clicks && task.keys == keys &&
@@ -299,7 +344,7 @@ final class Dictation {
             task.review = review
         } else {
             result = task.gate.sample(elapsed: elapsed, unchanged: now-task.started < 300,
-                                      stopped: stopped, count: count, sendReady: send != nil)
+                                      stopped: stopped, count: count, sendReady: send != nil, revision: task.revision)
         }
         if result == .wait { pending = task; return nil }
         pending = nil
@@ -346,7 +391,8 @@ final class Dictation {
                   check.permits(action: final.kind, mode: mode, sameControl: CFEqual(final.button, confirmed.button),
                                 characters: focus.characterCount, sameEditor: focus.sameCodex,
                                 permitted: AXIsProcessTrusted(), modifiersClear: modifiersClear(),
-                                current: Self.input, timely: withinWindow()) else {
+                                current: Self.input, timely: withinWindow()),
+                  task.changes?.revision == task.revision else {
                 return fail(tr("提交条件变化，已保留文字", "State changed · Draft kept"))
             }
             if let events {
@@ -413,7 +459,8 @@ final class Dictation {
     }
 
     func trigger(target: pid_t, route: Route, autoSend: Bool, source: Trigger? = nil, expected: Focus? = nil, startOnly: Bool = false,
-                 recoveredFocus: Bool = false, rule: AppRule = .inherit, stillAllowed: () -> Bool = { true }) async -> TriggerResult {
+                 recoveredFocus: Bool = false, rule: AppRule = .inherit,
+                 prepareInput: (() async -> String?)? = nil, stillAllowed: () -> Bool = { true }) async -> TriggerResult {
         let viaButton = rule == .nativeButton
         let maySend = autoSend && rule == .inherit
         let interrupted = TriggerResult.rejected(tr("操作已取消，请检查原窗口", "Canceled · Check original window"))
@@ -468,10 +515,16 @@ final class Dictation {
         switch route {
         case .disabled: return .rejected(tr("当前应用已停用", "Disabled in this app"))
         case .system:
-            reset()
             guard focus.acceptsDictation else { return .rejected(tr("请点入可编辑输入框", "Select an editable field")) }
-            return systemDictation(focus, startOnly: startOnly, menuOnly: rule == .menuOnly)
+            return await systemDictation(focus, startOnly: startOnly, menuOnly: rule == .menuOnly,
+                                         prepareInput: prepareInput, allowed: allowed)
         case .controls(let profile):
+            if let prepareInput, observed == nil, focus.voiceControl()?.match.action == .start {
+                guard allowed(), Focus.current() == focus else { return interrupted }
+                if let error = await prepareInput() { return .rejected(error) }
+                guard allowed(), Focus.current() == focus, focus.plainWindow,
+                      focus.voiceControl()?.match.action == .start else { return interrupted }
+            }
             return controlDictation(focus, in: profile, viaButton: viaButton)
         case .codex:
             let origin = targetFocus
@@ -495,7 +548,7 @@ final class Dictation {
             let now = ProcessInfo.processInfo.systemUptime
             let starting = focus.hasDictate
             let previous = observed
-            reset()
+            if previous != nil { reset() }
             if starting && focus.stopControl() != nil {
                 return .rejected(tr("请在 Codex 确认听写状态", "Check dictation in Codex"))
             }
@@ -528,6 +581,13 @@ final class Dictation {
             let method = CodexStart.choose(defaultBinding: !viaButton && CodexBinding.usesDefault && !SystemShortcuts.current.contains(2, [.command, .shift]),
                 enabled: attr(button, kAXEnabledAttribute) as? Bool == true,
                 sameFocus: Focus.current() == focus, stopping: focus.stopControl() != nil)
+            if let prepareInput, method != .reject {
+                guard allowed(), focus.sameCodex else { return interrupted }
+                if let error = await prepareInput() { return .rejected(error) }
+                guard allowed(), focus.sameCodex, focus.plainWindow, focus.stopControl() == nil,
+                      let current = focus.dictationButton(labels: labels), CFEqual(current, button),
+                      attr(current, kAXEnabledAttribute) as? Bool == true else { return interrupted }
+            }
             let baseline = Self.input
             // A recalled page does not prove this editor was previously selected.
             let recoveredOnRecall = recoveredFocus || (startOnly && origin != focus)

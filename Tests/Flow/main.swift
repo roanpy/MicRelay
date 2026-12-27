@@ -34,7 +34,7 @@ if CommandLine.arguments.contains("--fixture") {
     group.setAccessibilityRole(.group)
     panel.contentView!.addSubview(group)
     let editor = NSTextView(frame: NSRect(x: 2, y: 52, width: 270, height: 60))
-    editor.string = ["draft","alternateDraft"].contains(scenario) ? "x" : "\n"
+    editor.string = ["draft","alternateDraft","menuDraft"].contains(scenario) ? "x" : "\n"
     group.addSubview(editor)
     final class Fixture: NSObject {
         var n = [0,0,0,0,0]
@@ -80,6 +80,13 @@ if CommandLine.arguments.contains("--fixture") {
             }
             let label = mode.hasPrefix("queue") || mode == "wrong" || mode.hasPrefix("alternate") ? "Queue" : mode.hasPrefix("steer") ? "Steer" : "Send"
             buttons(mode == "ambiguous" ? ["Dictate","Send","Queue"] : ["Dictate",label])
+            if mode == "sameLength" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.45) {
+                    // The nine UTF-16 units stay constant. Only the notification changes.
+                    self.editor.string = "different"
+                    NSAccessibility.post(element: self.editor, notification: .valueChanged)
+                }
+            }
             if mode == "mutation" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.editor.string = "changed" }
             }
@@ -209,7 +216,7 @@ func writeEnter(_ value: String) throws {
         return fixtureHost == .codex ? focus?.hasDictate == true : focus?.voiceControl()?.match.action == .start
     }
     defer { fixtureProcess = nil; if child.isRunning { child.terminate() } }
-    let voice = Dictation()
+    let voice = name == "noObserver" ? Dictation(observeChanges: { _ in nil }) : Dictation()
     // The child can expose its controls before AppKit publishes the initial
     // accessibility text metrics. Require consecutive observations of the
     // fixture's known one-character baseline, including the draft scenarios.
@@ -258,10 +265,30 @@ func writeEnter(_ value: String) throws {
         return ok
     }
     #endif
+    if ["micUnavailable","micInterrupted"].contains(name) {
+        var prepared = 0
+        let result = runIsolated { await voice.trigger(target: focus.pid, route: .codex, autoSend: true, source: .fn,
+                                   expected: focus, prepareInput: {
+            prepared += 1
+            await Task.yield()
+            if name == "micInterrupted" { voice.reset(); return nil }
+            return "no input"
+        }) }
+        control.fileHandleForWriting.write(Data([1]))
+        child.waitUntilExit()
+        let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok = prepared == 1 && !voice.observing && !result.accepted && counts == "0,0,0,0,0"
+        print(name, counts, result.message, ok ? "PASS" : "FAIL")
+        fflush(stdout)
+        return ok
+    }
     if name.hasPrefix("system") {
+        var prepared = 0
         let result = runIsolated { await voice.trigger(target: focus.pid, route: .system, autoSend: true, source: .fn,
                                    expected: focus, startOnly: name == "systemRecall",
-                                   rule: name.hasPrefix("systemMenu") ? .menuOnly : .system) }
+                                   rule: name.hasPrefix("systemMenu") ? .menuOnly : .system,
+                                   prepareInput: { prepared += 1; return nil }) }
         Thread.sleep(forTimeInterval: 0.25)
         control.fileHandleForWriting.write(Data([1]))
         child.waitUntilExit()
@@ -269,7 +296,7 @@ func writeEnter(_ value: String) throws {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let expected = ["systemStart","systemMenuStart"].contains(name) ? "1,0,0,0,0" : name == "systemStop" ? "0,1,0,0,0" : "0,0,0,0,0"
         let strict = name != "systemMenuMissing" || result.message == tr("编辑菜单中未找到听写", "No Dictation command in Edit")
-        let ok = strict && !voice.observing && counts == expected && result.accepted == (expected != "0,0,0,0,0")
+        let ok = prepared == (expected.hasPrefix("1,") ? 1 : 0) && strict && !voice.observing && counts == expected && result.accepted == (expected != "0,0,0,0,0")
         print(name, counts, result.message, ok ? "PASS" : "FAIL")
         fflush(stdout)
         return ok
@@ -305,14 +332,18 @@ func writeEnter(_ value: String) throws {
         try #"[{"command":"other","key":"Enter"}]"#.write(to: binding, atomically: true, encoding: .utf8)
     }
     fixtureAllowsAlternate = name.hasPrefix("alternate")
-    let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI"].contains(name) ? .receiver : .fn
+    let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI","menuDJI","deviceRemoved"].contains(name) ? .receiver : .fn
     let auto = name != "manual"
     let timing: Delivery = ["confirm","alternateConfirm","returnDuringReview"].contains(name) ? .confirm : name == "ten" ? .ten :
-        ["five","mutation","cancel"].contains(name) ? .five : .immediate
+        ["five","mutation","cancel","sameLength","inputReview"].contains(name) ? .five : .immediate
     let wantsSteer = name.hasPrefix("steer") || name == "wrong" || (name.hasPrefix("alternate") && name != "alternateManual")
     let busy: BusyMode = name.hasPrefix("queue") ? .queue : wantsSteer ? .steer : .manual
+    var prepared = 0
+    let routeInput = ["send","ag","agButton","custom","codexButton","alternateDJI"].contains(name)
+    let prepare: (() async -> String?)? = routeInput ? { prepared += 1; return nil } : nil
     let first = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
-                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", rule: ["agButton","codexButton"].contains(name) ? .nativeButton : .inherit) }
+                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", rule: ["agButton","codexButton"].contains(name) ? .nativeButton : .inherit, prepareInput: prepare) }
+    guard prepared == (routeInput ? 1 : 0) else { return false }
     if name == "startupGap" {
         fixtureMissingFocus = true
         defer { fixtureMissingFocus = false }
@@ -336,12 +367,22 @@ func writeEnter(_ value: String) throws {
         defer { fixtureMissingFocus = false }
         guard voice.trackingFocus(allowStartupGap: true) == .lost else { return false }
     }
+    if name == "menuFn" || name == "menuDJI" || name == "menuDraft" {
+        let initial = voice.manualReason
+        guard name == "menuDraft" ? initial == .blankLine : initial == nil,
+              voice.preserveStopAfterMenu(), voice.preserveStopAfterMenu(),
+              voice.activeState() == .recording(false),
+              voice.manualReason == (initial ?? .menu) else { return false }
+    }
     if name == "send" {
         // A fresh recall cannot take over another recording or stop it.
         let other = Dictation()
         let takeover = runIsolated { await other.trigger(target: focus.pid, route: .codex, autoSend: true,
                                      source: .fn, expected: focus, startOnly: true) }
         guard !takeover.accepted, !other.observing else { return false }
+    }
+    if name == "deviceRemoved" {
+        guard voice.disarmForDeviceChange(), voice.activeState() == .recording(false) else { return false }
     }
     let stop: TriggerResult
     if name.hasPrefix("swap") {
@@ -351,7 +392,8 @@ func writeEnter(_ value: String) throws {
               !voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: focus.pid, route: .disabled).accepted else { return false }
         stop = voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: focus.pid, route: fixtureHost.route)
     } else {
-        stop = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger) }
+        stop = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
+                                                prepareInput: { preconditionFailure("Input changed on stop") }) }
     }
     guard stop.accepted, voice.stopping else { print(name, "stop failed", stop.message); return false }
     #if SYNTHETIC_INPUT
@@ -365,7 +407,7 @@ func writeEnter(_ value: String) throws {
     var dispatchChecks = 0
     var elapsed = 0.0
     for _ in 0..<105 {
-        Thread.sleep(forTimeInterval: 0.15)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
         result = voice.checkStop(auto: auto, mode: busy, delivery: timing) {
             dispatchChecks += 1
             #if SYNTHETIC_INPUT
@@ -378,6 +420,9 @@ func writeEnter(_ value: String) throws {
             reviewed = true
             if name == "returnDuringReview" { try writeEnter("cmdAlways") }
             if name == "cancel" { voice.reset(); break }
+            if name == "inputReview" {
+                guard voice.disarmForDeviceChange(), voice.review == nil, !voice.confirmReview(source: trigger) else { return false }
+            }
             if name == "alternateConfirm" && review.action != .steer { break }
             if timing == .confirm && !voice.confirmReview(source: trigger) { break }
             guard review.delivery == timing else { break }
@@ -408,6 +453,18 @@ func writeEnter(_ value: String) throws {
     if name == "coldStart" || name == "startupGap" {
         guard case .preserved(.recovered) = result else { print("cold start failed"); return false }
     }
+    if name == "menuFn" || name == "menuDJI" {
+        guard case .preserved(.menu) = result else { return false }
+    }
+    if name == "noObserver" {
+        guard case .preserved(.unobservable) = result else { return false }
+    }
+    if ["deviceRemoved","inputReview"].contains(name) {
+        guard case .preserved(.device) = result else { return false }
+    }
+    if name == "menuDraft" {
+        guard case .preserved(.blankLine) = result else { return false }
+    }
     let returnBlocked = !name.hasPrefix("return") ||
         (result?.accepted == false && result?.message == tr("请检查回车发送设置，未发送", "Check Enter-to-send · Not sent"))
     let blockedAtBoundary = name.hasSuffix("Revoked") || name == "queueLateKey" || name == "steerLateClick"
@@ -420,7 +477,7 @@ func writeEnter(_ value: String) throws {
     fflush(stdout)
     return ok
 }
-var cases = ["single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
+var cases = ["micUnavailable","micInterrupted","deviceRemoved","inputReview","noObserver","sameLength","menuFn","menuDJI","menuDraft","single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
 cases += ["queueLateKey","steerLateClick","queueRevoked","sendRevoked","alternateRevoked"]

@@ -1,1 +1,2 @@
 "NSInputMonitoringUsageDescription" = "Recognize the selected DJI button and, when enabled, the double Fn gesture.";
+"NSDownloadsFolderUsageDescription" = "Save the verified MicRelay installer you requested to Downloads.";

@@ -65,7 +65,7 @@ extension Preferences {
         panel.nameFieldStringValue = "MicRelay-rules.json"
         panel.message = tr("文件包含应用标识与听写方式。分享前请检查。", "Includes bundle IDs and modes. Review before sharing.")
         do {
-            let rules = try RuleFile(owner.defaults.dictionary(forKey: "appRules") as? [String: String] ?? [:])
+            let rules = try RuleFile(owner.ruleStore.entries as? [String: String] ?? [:])
             let groups = NSButton(checkboxWithTitle: tr("按听写方式分组（MicRelay/2）", "Group by mode (MicRelay/2)"), target: nil, action: nil)
             groups.state = rules.requiresGroups ? .on : .off
             groups.isEnabled = !rules.requiresGroups

@@ -155,12 +155,21 @@ extension Controller {
     }
 
     func updateInputHint() {
-        guard voice.sessionApp != nil, sessionTrigger == .receiver else { return }
-        let hint = InputHint.classify(InputDevice.currentName)
-        guard hint != currentInputHint else { return }
-        currentInputHint = hint
+        guard voice.sessionApp != nil, !voice.stopping else { return }
+        let id = InputDevice.currentID
+        let label: String
+        switch id.map(InputDevice.kind) {
+        case .builtIn: label = tr("系统 · 内置麦克风", "Mac input · Built-in")
+        case .dji: label = tr("系统 · DJI 接收器", "Mac input · DJI")
+        case .other: label = tr("系统 · 其他输入", "Mac input · Other")
+        case nil: label = InputHint.missing.label
+        }
+        guard label != currentInputHint else { return }
+        currentInputHint = label
         inputHintUntil = ProcessInfo.processInfo.systemUptime + 2
-        if let hint { record(hint.event, source: .receiver) }
+        if sessionTrigger == .receiver, microphoneMode != .builtIn, let hint = InputHint.classify(InputDevice.currentName) {
+            record(hint.event, source: .receiver)
+        }
     }
 
     func cancelRecovery() {

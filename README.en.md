@@ -4,11 +4,11 @@
 
 # MicRelay · Dictation control for Mac
 
-[简体中文](README.md) · **English**　·　[**Download universal DMG**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.45/MicRelay-0.9.9-beta-build45-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.45/MicRelay-0.9.9-beta-build45-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.45)
+[简体中文](README.md) · **English**　·　[**Download universal DMG**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.50/MicRelay-0.9.9-beta-build50-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.50/MicRelay-0.9.9-beta-build50-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.50)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 45](https://img.shields.io/badge/0.9.9-Beta_45-13665d)
+![Beta 50](https://img.shields.io/badge/0.9.9-Beta_50-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,14 +17,14 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-[Install](#install) · [First dictation](#start) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
+[Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
 | Goal | How to start | What happens next |
 | --- | --- | --- |
 | Dictate a request in Codex | Focus the empty editor in your existing chat | Keep the draft, confirm before sending or choose a countdown |
 | Add context while Codex is working | Choose Queue or Steer from the menu before dictating | Request a follow-up or steer the current task when available |
 | Write in Notes or another editor | Enable macOS Dictation for the app | Review, edit and send manually |
-| Work away from the keyboard | Connect a DJI USB receiver and tap the link button once per action | The target app’s rule applies. The app or macOS still selects the audio input |
+| Work away from the keyboard | Connect a DJI USB receiver and tap the link button once per action | Optionally switch the system input by trigger and follow the app’s send rule |
 
 These previews use sample settings to show two ways to finish dictation.
 
@@ -39,7 +39,7 @@ Requires macOS 14 or later. The universal DMG includes Apple Silicon and Intel b
 **Ad hoc signed. Not notarized by Apple.** macOS may block the app. Download the DMG and matching checksum, then run the command below in the download directory. Stop if verification fails. If macOS blocks the app, review the source and build locally.
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.9-beta-build45-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.9-beta-build50-universal.dmg.sha256
 ```
 
 Quit and back up the previous app. Open the image, drag MicRelay into Applications, eject the image and launch one copy. Settings carry over, so **check auto-send before dictating**. To roll back, quit the new copy and restore the backup.
@@ -61,6 +61,23 @@ Quit and back up the previous app. Open the image, drag MicRelay into Applicatio
 | DJI Mic Mini 2 | Connect the USB receiver and enable DJI control. Tap the link button once per action. Rapid taps may switch devices. [Holding can start pairing](https://dl.djicdn.com/downloads/MIC_MINI_2/20260421/UM/MINI2_um_en2.pdf#page=12). If volume still increases, check Input Monitoring and the receiver selection. |
 | Global or per-app shortcut | In General, record at least two modifiers plus a letter, digit or Space. Override it in App rules. Delete clears a binding and Esc cancels. Some third-party conflicts may go undetected. |
 | Floating control | Click the mic to start. The square only stops. Drag to the screen edge to collapse into a droplet. Click to expand, right-click for the menu or Quit. Panel and icon opacity range from 40% to 100%. |
+
+<a id="input"></a>
+
+## Microphone
+
+**Switched the transmitter to your phone but left the receiver plugged into your Mac?** Choose **Settings → Controls → Input policy → By trigger**. Double Fn uses the Mac’s built-in microphone. Once you reconnect the transmitter, tap DJI to use the receiver again.
+
+<p align="center"><img src="docs/previews/actions-en.png" width="550" alt="By trigger selected in Controls"></p>
+
+| Input policy | When dictation starts |
+| --- | --- |
+| Follow system (default) | Keep the current input, including a headset or audio interface. |
+| By trigger | Use the receiver for a DJI press and the built-in mic for double Fn, shortcuts and the floating control. |
+| Prefer DJI | Use the built-in mic if no recognized DJI input is available. |
+| Built-in only | Use the Mac’s mic even when a DJI button controls dictation. |
+
+Other modes ask for confirmation. **Changes to the default input persist and can affect other apps.** Your target app may have its own input setting. A visible receiver does not confirm a transmitter link. If a required input is missing or ambiguous, or switching cannot be confirmed, dictation will not start. [Device matching and limits](docs/WORKFLOWS.md#build-50)
 
 <a id="menu"></a>
 
@@ -97,7 +114,8 @@ Open **Settings → App rules → Codex → Native (default)**. Enable auto-send
 
 - **Start and stop.** MicRelay prefers ⌘⇧D. If remapped, it can use an explicit Dictate button. A second trigger requests a stop with Esc. If the waveform persists, use the square Stop control in Codex. Dismissing the panel or quitting MicRelay does not stop a recording in another app.
 - **Missing focus.** MicRelay briefly waits for two matching editor observations in the original Codex window. A recovered start requires manual sending. If prompted to focus the editor, check that recording is inactive and click the original chat editor. Dictation never creates a new chat.
-- **Draft protection.** Start with an empty editor and no attachments. Repeat the same trigger at least 0.8 seconds later and within five minutes. Existing drafts, extra input, changing triggers, switching windows or opening the menu can block submission or end tracking. Accessibility cannot reliably identify all attachments or chat changes within one window.
+- **[Changes during review](docs/WORKFLOWS.md#build-49).** MicRelay keeps the draft if it detects an edit during review, a change of default input or loss of the active DJI receiver. Reconnecting never resends. If the editor cannot be monitored, stopping leaves submission to you.
+- **Draft protection.** Start with an empty editor and no attachments. Repeat the same trigger at least 0.8 seconds later and within five minutes. Existing drafts, extra input, changing triggers, switching windows or opening the menu can block submission or end tracking. If you open and dismiss the menu during confirmed recording and the same editor still matches, repeat the trigger to stop without submitting. Accessibility cannot reliably identify all attachments or chat changes within one window.
 - **One action.** After stopping, MicRelay waits up to five seconds for the recording toolbar to disappear, a text length above one to stabilize for at least 450 ms, and a unique enabled action. Normal sending requires explicit Enter-to-send and a clear binding. It uses one targeted Return. Queue and native Steer use the corresponding button. If Queue is the only action and Steer is selected, one ⌘Return is allowed only with verified Codex 26.1218.51550 Enter, Queue and shortcut settings. Failed checks leave the text in place. No retries.
 - **Feedback.** “Requested” means the action was issued. “Editor cleared” describes local state only. If a toolbar button temporarily takes focus after steering, MicRelay keeps observing the original editor without refocusing or resending. For “Check the conversation” or “Text remains”, check the chat and queue before taking further action.
 
@@ -125,28 +143,26 @@ Use [grouped rules](Examples/groups.json) to configure several apps at once. Pre
 
 | Symptom | First check |
 | --- | --- |
-| Double Fn does nothing | Close Settings and check Fn under Access & keys. If macOS Dictation owns the gesture, try a custom shortcut. |
+| Double Fn does nothing | Click Done and return to an enabled app. Access & keys distinguishes configuration, monitor failure and a double tap detected this run. MicRelay makes up to five recovery attempts. If macOS Dictation still owns the gesture, try a custom shortcut. |
 | The DJI button still changes volume | Check Input Monitoring, receiver model and the tap counter. Audio can work independently of button control. |
 | Permissions look enabled but still fail | Click the helper to reveal the running copy. Remove any stale entry, add the correct app and relaunch. |
 | Dictation stopped but text remains | Check test mode, existing drafts, trigger source and the busy action. Look in Controls → Recent activity and check the queue before sending manually. |
-| How do updates work? | Choose Check for updates in Settings. Only this action checks the project’s public 0.x beta releases. Download in your browser, verify SHA-256 and replace the app manually. Older 1.x releases are excluded. |
-
-<p align="center"><img src="docs/previews/actions-en.png" width="500" alt="Window targeting, button test and recent activity"></p>
+| How do updates work? | Settings → Check for updates lets you download and verify a new beta or open GitHub Releases. Install manually. Weekly reminders are off by default. On Beta 45, download from the release page. [Update verification](docs/WORKFLOWS.md#build-47) |
 
 ## Privacy and verification
 
-MicRelay does not record audio, read the clipboard, store conversations or connect to the network in the background. Only when auto-send is enabled and the editor reports a length of one does it check locally for a newline. Target apps and macOS have their own privacy settings. Controls shows up to 15 in-memory events and lets you clear them. To uninstall, disable launch at login, quit, remove the app and revoke access.
+MicRelay does not record audio, read the clipboard or store conversations. Update requests are manual by default. Optional weekly checks contact GitHub when you open Settings. Only when auto-send is enabled and the editor reports a length of one does it check locally for a newline. Target apps and macOS have their own privacy settings. Controls shows up to 15 in-memory events and lets you clear them. To uninstall, disable launch at login, quit, remove the app and revoke access.
 
 DJI USB `2ca3:4011` is the primary receiver. `2ca3:4008` is experimental. Taking exclusive control of a consumer-control interface may affect other media keys. Disable DJI or quit to release it. Direct Bluetooth, generic headset buttons and physical Intel Macs remain unverified.
 
-Build 45 passed isolated tests on Apple Silicon and under Rosetta. Live Fn and DJI start/stop, send and steer were verified on Build 37 with Codex 26.1218.51550. This build still needs live device and delivery checks. See [release notes](RELEASE.md), [test scope](docs/COMPATIBILITY.md#build-45), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
+On an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps switched the system input, started and stopped dictation, sent messages in idle Codex chats and steered active work. Rosetta test runs showed intermittent focus loss. See [release notes](RELEASE.md), [verification](docs/COMPATIBILITY.md#build-50), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
 
 ## Build from source
 
 Use macOS and the Swift 6.2 toolchain. Review the scripts first. The local build writes `.build/MicRelay.app`. Run `./Tools/package.sh` in a clean checkout to produce a universal DMG and checksum.
 
 ```sh
-git clone --branch v0.9.9-beta.45 https://github.com/roanpy/MicRelay.git
+git clone --branch v0.9.9-beta.50 https://github.com/roanpy/MicRelay.git
 cd MicRelay
 ./build.sh test
 ./build.sh

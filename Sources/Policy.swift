@@ -82,9 +82,11 @@ enum ComposerAction: Equatable {
 
 // Default to manual unless a single structural newline was positively identified.
 enum ManualReason: Equatable {
-    case disabled, recovered, editor, unknownCount, blankLine, draft, controls, toolbar, noSession, interaction, editing, attachment
+    case unobservable, device, disabled, recovered, editor, unknownCount, blankLine, draft, controls, toolbar, noSession, menu, interaction, editing, attachment
     var message: String {
         switch self {
+        case .unobservable: return tr("无法跟踪改动，请手动发送", "Cannot track edits · Send manually")
+        case .device: return tr("设备已变", "Device changed")
         case .disabled: return tr("自动提交已关闭", "Auto-send off")
         case .recovered: return tr("已恢复焦点，请手动发送", "Refocused · Send manually")
         case .editor: return tr("输入框不可编辑", "Read-only editor")
@@ -95,6 +97,7 @@ enum ManualReason: Equatable {
         case .toolbar: return tr("未识别听写发送键", "No dictation send")
         case .attachment: return tr("可能有附件", "Possible attachment")
         case .editing: return tr("检测到按键", "Key input")
+        case .menu: return tr("已打开菜单", "Menu opened")
         case .interaction: return tr("期间有点击", "Click detected")
         case .noSession: return tr("未跟踪本次录音", "Untracked session")
         }
@@ -109,9 +112,15 @@ enum ComposerPolicy {
         return .recording(strict && armed)
     }
 
+    private static let removalLabels = ["移除", "删除", "刪除"].flatMap { verb in
+        ["附件", "文件", "档案", "檔案", "图片", "圖片", "图像", "圖像", "照片"].map { verb + $0 }
+    } + ["remove ", "delete "].flatMap { verb in
+        ["attachment", "file", "image", "photo"].map { verb + $0 }
+    }
+
     static func attachmentControl(_ label: String) -> Bool {
-        ["移除附件", "删除附件", "移除文件", "移除图片", "移除圖片", "移除檔案", "Remove attachment",
-         "Remove file", "Remove image", "Delete attachment"].contains { label.hasPrefix($0) }
+        let name = label.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return removalLabels.contains { name.hasPrefix($0) }
     }
 
     static func canArm(count: Int?, controls: [String]) -> Bool {
@@ -168,6 +177,7 @@ enum ComposerPolicy {
 struct StopGate {
     enum Outcome: Equatable { case wait, manual, cancel, send }
     let submit: Bool
+    private var stableRevision: UInt64 = 0
     private var stableCount: Int?
     private var since: Double = 0
     private var finished = false
@@ -183,7 +193,7 @@ struct StopGate {
         ComposerAction.unique(labels)?.allowed(mode) == true
     }
 
-    mutating func sample(elapsed: Double, unchanged: Bool, stopped: Bool, count: Int?, sendReady: Bool) -> Outcome {
+    mutating func sample(elapsed: Double, unchanged: Bool, stopped: Bool, count: Int?, sendReady: Bool, revision: UInt64 = 0) -> Outcome {
         guard !finished, unchanged, elapsed >= 0, elapsed < 5 else {
             finished = true
             return .cancel
@@ -197,7 +207,8 @@ struct StopGate {
             stableCount = nil
             return .wait
         }
-        if stableCount != count {
+        if stableCount != count || stableRevision != revision {
+            stableRevision = revision
             stableCount = count
             since = elapsed
             return .wait

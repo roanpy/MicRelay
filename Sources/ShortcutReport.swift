@@ -25,13 +25,24 @@ struct ShortcutReport {
         return Row(.matched, title, prefix + tr("未见已知冲突", "No known conflict"))
     }
 
+    static func fnStatus(enabled: Bool, access: Bool, failed: Bool, listening: Bool, received: Bool) -> Row {
+        let name = tr("双击 Fn", "Double Fn")
+        if !enabled { return Row(.info, name, tr("可用 · 未开启", "Available · Off")) }
+        if !access { return Row(.review, name, tr("已开启 · 等待辅助功能", "On · Allow Accessibility")) }
+        if failed { return Row(.review, name, tr("监听失败 · 请重新打开应用", "Monitor failed · Relaunch")) }
+        if listening { return Row(.matched, name, tr("正在监听", "Listening")) }
+        if received { return Row(.info, name, tr("已收到过双击 · 监听暂停", "Double tap detected · Paused")) }
+        return Row(.info, name, tr("已开启 · 在目标应用中测试", "On · Test in target app"))
+    }
+
     @MainActor
     init(owner: Controller) {
         let id = NativeApp.codex.rawValue
         let system = SystemShortcuts.current
         let globalKey = Shortcut(owner.defaults)
-        let separate = owner.appShortcuts[id] != nil
-        let local = separate ? owner.appShortcut(id) : globalKey
+        let selection = owner.shortcutSelection(for: id)
+        let separate = selection.source != .global
+        let local = selection.key
         let match = local?.codexMatch()
         global = Self.keyRow(globalKey, saved: owner.defaults.object(forKey: "shortcut") != nil, system: system,
             codex: separate ? nil : match, title: tr("全局快捷键", "Global shortcut"))
@@ -39,8 +50,9 @@ struct ShortcutReport {
         let name = tr("双击 Fn", "Double Fn")
         switch config.binding {
         case .free:
-            fn = Row(owner.fnEnabled ? .matched : .info, name, owner.fnEnabled
-                ? tr("已启用 · 未见系统占用", "On · No system conflict") : tr("可用 · 未开启", "Available · Off"))
+            fn = Self.fnStatus(enabled: owner.fnEnabled, access: AXIsProcessTrusted(),
+                               failed: owner.fn.registrationFailed, listening: owner.fn.listening,
+                               received: owner.fn.receivedPair)
         case .occupied:
             fn = Row(owner.fnEnabled ? .review : .info, name, config.nativeDoubleFn
                 ? tr("系统听写正在使用", "Used by macOS Dictation") : tr("系统占用 · 检查地球仪键", "Check the Globe key action"))

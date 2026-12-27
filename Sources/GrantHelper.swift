@@ -50,7 +50,7 @@ extension Controller {
     // the USB interface while the previous process still owns it.
     func awaitExit(_ previous: NSRunningApplication?, until deadline: TimeInterval) {
         if previous?.isTerminated != false {
-            startRelay()
+            guard startRelay() else { return }
             settings()
             preferences?.show(.access)
         } else if ProcessInfo.processInfo.systemUptime >= deadline {
@@ -59,6 +59,83 @@ extension Controller {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.awaitExit(previous, until: deadline)
             }
+        }
+    }
+}
+
+extension Controller {
+    func stopPermissionWatch() {
+        permissionWatch?.invalidate()
+        permissionWatch = nil
+    }
+
+    // Reconfiguring the receiver on a switch to System Settings must not
+    // cancel this short, user-initiated watch. Never interrupt dictation.
+    func watchPermission(input: Bool) {
+        stopPermissionWatch()
+        let end = ProcessInfo.processInfo.systemUptime + 120
+        let watch = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, timer === self.permissionWatch,
+                      ProcessInfo.processInfo.systemUptime < end else { timer.invalidate(); return }
+                guard input ? USBReceiver.hasPermission : AXIsProcessTrusted() else { return }
+                guard !self.voice.observing, !self.runner.busy, !self.menuOpen, !self.switchingTarget else { return }
+                self.stopPermissionWatch()
+                self.dismissGrantHelper()
+                self.preferences?.refreshChecks()
+                self.configure()
+            }
+        }
+        permissionWatch = watch
+        RunLoop.main.add(watch, forMode: .common)
+        RunLoop.main.add(watch, forMode: .modalPanel)
+    }
+
+    @objc func openAccessibility() { privacy(input: false) }
+    @objc func openInput() { privacy(input: true) }
+
+    func dismissGrantHelper() {
+        grantHelper?.orderOut(nil)
+        grantHelper = nil
+    }
+
+    private func privacy(input: Bool) {
+        dismissGrantHelper()
+        if preferences == nil {
+            menuApp = NSWorkspace.shared.frontmostApplication
+            settings()
+        }
+        preferences?.show(.access)
+        let granted = input ? USBReceiver.hasPermission : AXIsProcessTrusted()
+        if !granted {
+            // Register the requesting app once per run. A denied prompt may never reappear.
+            if input && !requestedInput {
+                requestedInput = true
+                USBReceiver.requestPermission()
+            } else if !input && !requestedAX {
+                requestedAX = true
+                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            }
+            watchPermission(input: input)
+        }
+        let pane = input ? "Privacy_ListenEvent" : "Privacy_Accessibility"
+        DispatchQueue.main.async {
+            for host in ["com.apple.preference.security", "com.apple.settings.PrivacySecurity.extension"] {
+                if let url = URL(string: "x-apple.systempreferences:" + host + "?" + pane),
+                   NSWorkspace.shared.open(url) {
+                    if !granted, let panel = self.preferences {
+                        let helper = GrantHelper(input: input, screen: panel.screen)
+                        self.grantHelper = helper
+                        helper.orderFrontRegardless()
+                    }
+                    return
+                }
+            }
+            let alert = NSAlert()
+            alert.messageText = tr("请打开系统设置 → 隐私与安全", "Open System Settings → Privacy & Security")
+            alert.informativeText = input ? tr("输入监控 → MicRelay", "Input Monitoring → MicRelay")
+                : tr("系统与 App 保护覆盖（辅助功能）→ MicRelay", "Accessibility → MicRelay")
+            alert.runModal()
         }
     }
 }

@@ -4,11 +4,11 @@
 
 # MicRelay · Mac 听写遥控器
 
-**简体中文** · [English](README.en.md)　·　[**下载通用安装包**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.45/MicRelay-0.9.9-beta-build45-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.45/MicRelay-0.9.9-beta-build45-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.45)
+**简体中文** · [English](README.en.md)　·　[**下载通用安装包**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.50/MicRelay-0.9.9-beta-build50-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.50/MicRelay-0.9.9-beta-build50-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.50)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 45](https://img.shields.io/badge/0.9.9-Beta_45-13665d)
+![Beta 50](https://img.shields.io/badge/0.9.9-Beta_50-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,14 +17,14 @@
 
 > **安装前请注意**　当前测试版采用临时签名，未经 Apple 公证。请先核对下载来源和校验值。
 
-[安装](#install) · [第一次听写](#start) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
+[安装](#install) · [第一次听写](#start) · [听写收音](#input) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
 
 | 我想做什么 | 怎么用 | 停止后 |
 | --- | --- | --- |
 | 给 Codex 口述一段需求 | 进入原对话，在空白输入框触发听写 | 默认保留草稿，可选确认后发送或倒计时 |
 | Codex 工作时补充一句 | 录音前在菜单栏选择「排队」或「插队」 | 根据可用动作请求排队或引导当前任务 |
 | 给备忘录或其他编辑器输入文字 | 在应用规则里启用系统听写 | 自己确认、编辑和发送 |
-| 离开键盘也能启停 | 连接 DJI USB 接收器，每次短按一下配对键 | 沿用目标应用的规则，录音来源仍由系统或应用选择 |
+| 离开键盘也能启停 | 连接 DJI USB 接收器，每次短按一下配对键 | 可按触发方式切换系统输入，停止后沿用应用规则 |
 
 下图使用示例配置展示同一次听写的两种结果。
 
@@ -39,7 +39,7 @@ macOS 14 及以上，通用 DMG 包含 Apple Silicon 和 Intel 两种架构。�
 **临时签名，未经 Apple 公证。** macOS 可能阻止打开。下载 DMG 和同名校验文件，在下载目录执行以下命令。若校验不符，请勿安装。系统拦截时可审查源码后在本机构建。
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.9-beta-build45-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.9-beta-build50-universal.dmg.sha256
 ```
 
 退出并备份原应用，打开映像，将 MicRelay 拖入「应用程序」，推出映像后启动。只运行一个副本。升级沿用已有偏好，**请先核对自动发送设置**。若需要回退，退出新版并恢复已备份的应用。
@@ -61,6 +61,23 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build45-universal.dmg.sha256
 | DJI Mic Mini 2 | 接入 USB 接收器，开启 DJI 按键，每次仅短按一次配对键。快速连按可能切换设备，[长按可能进入配对](https://dl.djicdn.com/downloads/MIC_MINI_2/20260421/UM/MINI2_um_en2.pdf#page=12)。若仍增加音量，检查输入监控与接收器选择。 |
 | 全局或应用快捷键 | 在「常用」录入至少两个修饰键和一个字母、数字或空格。「应用规则」可为单个应用覆盖。Delete 清除，Esc 取消。部分第三方冲突无法检测。 |
 | 悬浮按钮 | 点麦克风，方形键只停止。拖到屏幕边缘可收为水滴，点水滴只展开。右键打开菜单或退出。图标与浮窗不透明度可调 40%–100%。 |
+
+<a id="input"></a>
+
+## 听写收音
+
+**发射器切到手机，接收器还插在电脑上？** 在「设置 → 操作与设备 → 听写收音」选择「按触发方式」。这时双击 Fn 会使用 Mac 内置麦克风。发射器连回接收器后，短按 DJI 就能切回无线收音。
+
+<p align="center"><img src="docs/previews/actions-zh.png" width="550" alt="在操作与设备中选择按触发方式收音"></p>
+
+| 收音方式 | 开始听写时 |
+| --- | --- |
+| 跟随系统（默认） | 保持当前输入，适合耳机和外置声卡。 |
+| 按触发方式 | DJI 短按选接收器。双击 Fn、快捷键和悬浮按钮选内置麦克风。 |
+| 优先 DJI | 找不到可识别的 DJI 输入时改用内置麦克风。 |
+| 仅用内置麦克风 | 用 DJI 控制启停，也由 Mac 本机收音。 |
+
+选择非默认模式需确认。**系统输入的变化会保留，也可能影响其他应用。** 目标应用可单独指定麦克风。接收器在线不保证发射器已连接。需要的麦克风缺失、候选不唯一或切换未确认时，不会开始听写。[设备识别与限制](docs/WORKFLOWS.md#build-50)
 
 <a id="menu"></a>
 
@@ -97,7 +114,8 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build45-universal.dmg.sha256
 
 - **启动与停止**　优先用 ⌘⇧D，检测到改键时可通过明确的听写按钮启动。再次触发会尝试用 Esc 停止。波形还在时，请点 Codex 的方形停止键。关闭 MicRelay 提示或退出程序不会结束目标应用的录音。
 - **首次焦点缺失**　MicRelay 在当前 Codex 进程和原窗口内短暂等待，连续确认同一输入框才继续。通过缺失焦点恢复的这一轮只听写、手动发送。若仍提示点入输入框，先确认没有波形，再点原对话的输入框。不会自动新建聊天。
-- **发送保护**　开始前应是无附件的空框。两次触发需使用同一来源，间隔至少 0.8 秒且少于 5 分钟。已有草稿、额外键鼠操作、跨设备停止、切换窗口或打开菜单会阻止自动提交或中止跟踪。系统无法保证识别所有附件及同窗口内的对话切换。
+- **[核对期间的保护](docs/WORKFLOWS.md#build-49)**　如果确认倒计时内检测到改字、系统默认输入切换，或本轮使用的 DJI 接收器断开，文字将保留供手动发送。恢复连接不会补发。无法监听输入框变化时也只停止。
+- **发送保护**　开始前应是无附件的空框。两次触发需使用同一来源，间隔至少 0.8 秒且少于 5 分钟。已有草稿、额外键鼠操作、跨设备停止、切换窗口或打开菜单会阻止自动提交或中止跟踪。已确认录音时只打开菜单再关掉，若原输入框仍匹配，可用原触发键停止，文字留给你检查。系统无法保证识别所有附件及同窗口内的对话切换。
 - **操作选择**　停止后最多等 5 秒，核对文字长度大于 1 且至少稳定 450 毫秒、工具栏已退出、提交动作唯一可用。普通发送要求明确的回车发送设置且无冲突，定向发送一次 Return。排队或原生插队使用对应按钮。仅在唯一动作是排队、已选插队引导且 Codex 26.1218.51550 的回车、排队和快捷键设置均匹配时，才改用一次 ⌘Return。检查失败保留文字，绝不补发。
 - **提交反馈**　「已请求」仅表示动作已发出。「输入框已清空」只说明本机观察到变化。插队后若工具栏短暂获得焦点，MicRelay 会继续观察原输入框，不会抢回焦点或发送第二次。看到「请查看当前对话」或「文字仍在」时先查对话和队列，避免重复。
 
@@ -125,28 +143,26 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build45-universal.dmg.sha256
 
 | 现象 | 先检查这里 |
 | --- | --- |
-| 双击 Fn 没反应 | 先关闭设置窗口。查看「权限与检查」里的 Fn 状态。系统听写仍占用这个手势时，先改用自定义组合键。 |
+| 双击 Fn 没反应 | 先点「完成」，切回已启用的应用。「权限与检查」会区分已配置、监听失败和本次运行收到过双击。应用会尝试恢复监听，最多五次。若系统听写持续占用，请改用自定义组合键。 |
 | DJI 按键还在调音量 | 核对输入监控、接收器型号和按键计数。能收音只说明音频连接正常。 |
 | 已授权却仍提示未授权 | 用授权卡片点按定位当前副本。系统列表若指向旧副本，移除旧项后重新添加，再重启。 |
 | 听写停了，文字还在 | 检查测试模式、原草稿、触发来源和忙时规则。去「操作与设备 → 最近操作」查看原因，先确认队列再决定是否手动发。 |
-| 怎样在线更新 | 在设置侧栏点「检查更新」。只在点按时查询本仓库公开的 0.x Beta。浏览器下载安装包，核对 SHA-256 后手动替换。历史 1.x 不会作为本测试线的升级推送。 |
-
-<p align="center"><img src="docs/previews/actions-zh.png" width="500" alt="目标窗口、按键测试和最近操作"></p>
+| 怎样在线更新 | 「设置 → 检查更新」可下载并校验新版，或跳转到 GitHub。安装需手动完成。每周提醒默认关闭。Beta 45 用户请从发布页下载。[更新与校验](docs/WORKFLOWS.md#build-47) |
 
 ## 隐私与验证
 
-MicRelay 不录音、不使用剪贴板、不保存对话、不在后台联网。仅在自动发送已开启且输入框报告长度为 1 时，本机瞬时判断该字符是否为换行。设备、系统和目标应用有各自的隐私设置。最近 15 条操作仅保留在内存，可在「操作与设备」查看和清空。卸载前关闭登录启动，退出应用，移除程序并撤销授权。
+MicRelay 不录音、不使用剪贴板、不保存对话。默认只在你请求更新时联网。开启每周提醒后，打开设置时还会按需查询 GitHub。仅在自动发送已开启且输入框报告长度为 1 时，本机瞬时判断该字符是否为换行。设备、系统和目标应用有各自的隐私设置。最近 15 条操作仅保留在内存，可在「操作与设备」查看和清空。卸载前关闭登录启动，退出应用，移除程序并撤销授权。
 
 优先支持 DJI USB `2ca3:4011`，`2ca3:4008` 为实验选项。接管选定的消费控制接口可能影响其他媒体键，关闭 DJI 或退出可释放。蓝牙直连、通用耳机按键和实体 Intel Mac 尚未验证。
 
-Build 45 通过 Apple Silicon 与 Rosetta 的本地模拟测试。Build 37 曾在 Codex 26.1218.51550 上实测 Fn 和 DJI 启停、普通发送与插队。新版本的硬件和真实提交仍需复测。详见[本版说明](RELEASE.md)、[测试范围](docs/COMPATIBILITY.md#build-45)、[工作流](docs/WORKFLOWS.md)和[隐私边界](SECURITY.md)。
+Build 50 在 Apple Silicon Mac 上实测了双击 Fn 和 DJI Mic Mini 2 短按。两者均完成默认输入切换、听写启停、Codex 普通发送和忙时插队。Rosetta 跨进程测试仍有间歇性焦点丢失。详见[版本说明](RELEASE.md)、[验证范围](docs/COMPATIBILITY.md#build-50)、[工作流](docs/WORKFLOWS.md)和[隐私边界](SECURITY.md)。
 
 ## 从源码构建
 
 使用 macOS、Swift 6.2 工具链，审查脚本后执行。`./build.sh` 在 `.build/MicRelay.app` 生成本机应用。`./Tools/package.sh` 在干净的源码目录生成通用 DMG 和校验文件。
 
 ```sh
-git clone --branch v0.9.9-beta.45 https://github.com/roanpy/MicRelay.git
+git clone --branch v0.9.9-beta.50 https://github.com/roanpy/MicRelay.git
 cd MicRelay
 ./build.sh test
 ./build.sh
