@@ -83,13 +83,15 @@ struct AppSuggestion: Equatable {
     }
 
     @MainActor static func installed() -> [Self] {
-        all.filter { entry in
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: entry.id),
-                  url.isFileURL, url.pathExtension == "app",
-                  let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any]
-            else { return false }
-            return info["CFBundleIdentifier"] as? String == entry.id
-        }
+        all.filter { installedInfo($0.id) != nil }
+    }
+
+    @MainActor static func installedInfo(_ id: String) -> [String: Any]? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+              url.isFileURL, url.pathExtension == "app",
+              let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == id else { return nil }
+        return info
     }
 }
 

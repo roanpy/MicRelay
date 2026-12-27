@@ -9,6 +9,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     private typealias Grid = SettingsGrid
     private unowned let owner: Controller
     let application = NSPopUpButton()
+    let checkButton = NSButton()
     let manualCard = ManualRuleCard()
     var useSystem: NSButton { manualCard.useSystem }
     private let addButton = NSButton()
@@ -95,6 +96,15 @@ final class Preferences: NSPanel, NSWindowDelegate {
         pageTitle.font = .systemFont(ofSize: 22, weight: .bold)
         pageTitle.frame = NSRect(x: Grid.page.minX - 2, y: Grid.page.maxY + 54, width: Grid.page.width, height: 32)
         root.addSubview(pageTitle)
+        checkButton.title = tr("兼容性自检…", "Check setup…")
+        checkButton.bezelStyle = .rounded
+        checkButton.image = NSImage(systemSymbolName: "stethoscope", accessibilityDescription: nil)
+        checkButton.imagePosition = .imageLeading
+        checkButton.target = self
+        checkButton.action = #selector(checkSetup)
+        checkButton.frame = NSRect(x: Grid.page.maxX - 138, y: Grid.page.maxY + 54, width: 138, height: 32)
+        checkButton.toolTip = tr("只检查所选应用的配置，不启动听写。", "Check the selected app without starting dictation.")
+        root.addSubview(checkButton)
         pageDetail.lineBreakMode = .byTruncatingTail
         pageDetail.font = .systemFont(ofSize: 12)
         pageDetail.textColor = .secondaryLabelColor
@@ -457,11 +467,21 @@ final class Preferences: NSPanel, NSWindowDelegate {
         show(.apps)
     }
 
+    @objc private func checkSetup() {
+        guard sidebar.selection == .apps, !recordingKey, attachedSheet == nil, let id = appID else { return }
+        let sheet = SetupSheet.make(owner.setupCheck(for: id), name: application.title, id: id)
+        sheet.beginSheetModal(for: self) { [weak self] result in
+            if result == .alertSecondButtonReturn { self?.show(.actions) }
+        }
+    }
+
     func show(_ page: SettingsPage) {
         recordingKey = false
         recordingApp = nil
+        deviceLabels.invalidate()
         sidebar.selection = page
         footer.isHidden = page == .apps
+        checkButton.isHidden = page != .apps
         importButton.isHidden = page != .apps
         exportButton.isHidden = page != .apps
         overview.isHidden = page != .general
@@ -729,13 +749,15 @@ final class Preferences: NSPanel, NSWindowDelegate {
         overview.finishButton.setAccessibilityLabel(ruleHint)
     }
 
+    private var deviceLabels = DeviceLabels()
     private func refreshDevices() {
-        let inputGranted = USBReceiver.hasPermission
+        let snapshot = deviceLabels.read()
+        let inputGranted = snapshot.input
         test.title = owner.testing ? tr("结束测试", "End test") : tr("测试 DJI 按键", "Test DJI button")
         if !owner.testing && !inputGranted {
             test.title = tr("授权后测试…", "Grant access…")
         }
-        let access = AXIsProcessTrusted() ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
+        let access = snapshot.accessibility ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
         let input = inputGranted ? tr("已允许", "Allowed") : tr("未授权", "Not granted")
         details.stringValue = tr("辅助功能 \(access)    ·    输入监控 \(input)（仅 DJI）", "Accessibility: \(access)  ·  Input Monitoring: \(input)")
         details.toolTip = inputGranted ? owner.status : tr("若开关已开但仍未授权，请在输入监控中移除旧的 MicRelay，重新添加当前应用后重开。", "If already enabled, remove the old MicRelay entry from Input Monitoring, add this copy and reopen it.")
@@ -752,6 +774,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         dji.isEnabled = owner.active
         if sidebar.selection == .actions { refreshDevices() }
         route.selectItem(at: owner.scoped ? 2 : (owner.systemOnly ? 1 : 0))
+        checkButton.isEnabled = appID != nil && !recordingKey
         rule.isEnabled = appID != nil
         application.toolTip = appID
         removeButton.isEnabled = appID.map(owner.configuredIDs.contains) ?? false
@@ -813,12 +836,14 @@ final class Preferences: NSPanel, NSWindowDelegate {
         guard appRecord.isEnabled, let appID else { return }
         recordingApp = appID
         recordingKey.toggle()
+        checkButton.isEnabled = !recordingKey
         guard recordingKey else { refresh(); return }
         appRecord.title = tr("按组合键 · 删除键清除", "Press keys · Delete clears")
     }
     @objc func beginRecording() {
         recordingApp = nil
         recordingKey.toggle()
+        checkButton.isEnabled = appID != nil && !recordingKey
         guard recordingKey else { refresh(); return }
         record.title = tr("按下组合键…", "Press shortcut…")
         note.stringValue = tr("两个以上修饰键 + 字母、数字或空格。Esc 取消。", "Use 2+ modifiers and a letter, number or Space. Esc cancels.")
@@ -961,6 +986,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     @objc func finish() { close() }
     override func cancelOperation(_ sender: Any?) { close() }
     func windowDidBecomeKey(_ notification: Notification) {
+        deviceLabels.invalidate()
         owner.settingsFocused()
         refresh()
     }

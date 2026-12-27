@@ -38,6 +38,8 @@ for intent in [ComposerAction.send, .queue, .steer] {
     check(sent != cleared && sent.title == cleared.title && sent.detail != cleared.detail)
     check(!sent.needsReview && !cleared.needsReview)
 }
+check(StopPhase.steerRequested.detail == tr("请查看当前对话", "Check the conversation"))
+check(StopPhase.queueRequested.detail == tr("请查看队列", "Check the queue"))
 check(StopPhase.textRemaining.needsReview && StopPhase.uncertain.needsReview)
 var retained = RestoreGate()
 check(retained.sample(age: 2.1, intact: true, empty: false, actionable: true) == .waiting)
@@ -87,6 +89,30 @@ for id in ["com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty",
 for id in ["com.openai.codex","com.google.antigravity","com.apple.TextEdit"] { check(!Route.terminal(id)) }
 let verifiedVersion = "26.1218.51550"
 let desktopOptions = "[desktop]\ncomposerEnterBehavior = \"enter\"\nfollowUpQueueMode = \"queue\"\n"
+// Normal Return needs explicit desktop evidence even when no override exists.
+check(CodexBinding.plainCheck(binding: { false }, settings: { fatalError() }) == .binding)
+check(CodexBinding.plainCheck(binding: { true }, settings: { nil }) == .settings)
+for mode in ["cmdAlways", "cmdIfMultiline", "", "unknown"] {
+    let options = desktopOptions.replacingOccurrences(of: "\"enter\"", with: "\"\(mode)\"")
+    check(CodexBinding.plainCheck(binding: { true }, settings: { options }) == .settings)
+}
+for text in [desktopOptions, "[desktop]\ncomposerEnterBehavior = \"enter\" # explicit",
+             desktopOptions.replacingOccurrences(of: "\"queue\"", with: "\"steer\"")] {
+    check(CodexBinding.plainCheck(binding: { true }, settings: { text }) == .verified)
+}
+for text in ["", "[other]\ncomposerEnterBehavior = \"enter\"",
+             desktopOptions + "composerEnterBehavior = \"enter\"",
+             desktopOptions + "[desktop]\n", desktopOptions + "\"composerEnterBehavior\" = \"cmdAlways\"",
+             "doc = \"\"\"\n" + desktopOptions + "\"\"\"",
+             "doc = " + String(repeating: "'", count: 3) + "\n" + desktopOptions + String(repeating: "'", count: 3)] {
+    check(CodexBinding.plainCheck(binding: { true }, settings: { text }) == .settings)
+    check(!CodexBinding.supportsAlternate(version: verifiedVersion, settings: text))
+}
+for key in ["", "   ", "⌤", " ENTER ", "↩", "⏎", "Return"] {
+    let data = try JSONSerialization.data(withJSONObject: [["command": "other", "key": key]])
+    check(!CodexBinding.hasPlainReturn(data))
+}
+check(!CodexBinding.hasPlainReturn(Data(#"[{"command":"Composer.Submit","key":"cmd+p"}]"#.utf8)))
 check(CodexBinding.supportsAlternate(version: verifiedVersion, settings: desktopOptions))
 check(CodexBinding.steerCheck(version: verifiedVersion, binding: { true }, settings: { desktopOptions }) == .verified)
 check(CodexBinding.steerCheck(version: verifiedVersion, binding: { false }, settings: { fatalError() }) == .binding)
@@ -192,15 +218,36 @@ check(changing.sample(elapsed:0.1,unchanged:true,stopped:true,count:2,sendReady:
 check(changing.sample(elapsed:0.6,unchanged:true,stopped:true,count:3,sendReady:true) == .wait)
 check(changing.sample(elapsed:1.3,unchanged:false,stopped:true,count:3,sendReady:true) == .cancel)
 check(changing.sample(elapsed:1.5,unchanged:true,stopped:true,count:3,sendReady:true) == .cancel)
-var probes = 0
-check(ComposerPolicy.waitForFocus({ probes += 1; return probes == 4 }, pause: {}))
-check(probes == 4)
-probes = 0
-check(!ComposerPolicy.waitForFocus({ probes += 1; return probes == 2 ? nil : false }, pause: {}))
-check(probes == 2)
-probes = 0
-check(!ComposerPolicy.waitForFocus({ probes += 1; return false }, pause: {}))
-check(probes == 9)
+MainActor.assumeIsolated {
+    var probes = 0
+    let acquired = runIsolated {
+        await ComposerPolicy.waitForFocus({ probes += 1; return probes == 4 }, pause: {})
+    }
+    check(acquired && probes == 4)
+    probes = 0
+    let moved = runIsolated {
+        await ComposerPolicy.waitForFocus({ probes += 1; return probes == 2 ? nil : false }, pause: {})
+    }
+    check(!moved && probes == 2)
+    probes = 0
+    let expired = runIsolated {
+        await ComposerPolicy.waitForFocus({ probes += 1; return false }, pause: {})
+    }
+    check(!expired && probes == 9)
+    probes = 0
+    let cancelled = runIsolated {
+        await ComposerPolicy.waitForFocus({ probes += 1; return probes > 1 }, pause: {
+            withUnsafeCurrentTask { $0?.cancel() }
+        })
+    }
+    check(!cancelled && probes == 1)
+    var otherWork = false
+    let responsive = runIsolated {
+        Task { @MainActor in otherWork = true }
+        return await ComposerPolicy.waitForFocus { otherWork }
+    }
+    check(responsive && otherWork)
+}
 check(ComposerPolicy.manualReason(count:nil, controls:[]) == .unknownCount)
 check(ComposerPolicy.manualReason(count:1, controls:["听写","停止"]) == .blankLine)
 check(ComposerPolicy.manualReason(count:2, controls:["听写","停止"]) == .draft)

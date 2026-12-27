@@ -33,7 +33,7 @@ enum DictationKey {
         make(code: 36, flags: steering ? .maskCommand : [])
     }
 
-    static func steerCheck(_ pid: pid_t) -> CodexBinding.SteerCheck {
+    static func steerCheck(_ pid: pid_t) -> CodexBinding.ReturnCheck {
         #if FLOW_TEST
         return fixtureProcess?.processIdentifier == pid && fixtureAllowsAlternate ? .verified : .binding
         #else
@@ -69,7 +69,7 @@ struct Focus: Equatable {
     let pid: pid_t
     let window, editor: AXUIElement
 
-    static func current() -> Focus? {
+    static func current(onMissing: ((AXUIElement) -> Void)? = nil) -> Focus? {
         guard let pid = VoiceTarget.front?.processIdentifier else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
@@ -77,12 +77,22 @@ struct Focus: Equatable {
         guard let window = (attr(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { candidate in
                   children(candidate).contains { attr($0, kAXRoleAttribute) as? String == "AXGroup" }
               }),
-              let group = children(window).first(where: { attr($0, kAXRoleAttribute) as? String == "AXGroup" }),
-              let editor = children(group).first else { return nil }
+              let group = children(window).first(where: { attr($0, kAXRoleAttribute) as? String == "AXGroup" }) else { return nil }
+        if fixtureMissingFocus { onMissing?(window); return nil }
+        let row = children(group)
+        guard let first = row.first else { return nil }
+        // Only in the isolated fixture, model the toolbar receiving focus after ⌘Return.
+        let editor = row.count == 2 && label(row[1]) == "Steer" ? row[1] : first
         #else
-        guard let window = element(app, kAXFocusedWindowAttribute),
-              let editor = element(app, kAXFocusedUIElementAttribute),
-              attr(editor, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return nil }
+        guard let window = element(app, kAXFocusedWindowAttribute) else { return nil }
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
+        // Only a missing value permits startup recovery. Never recover from a secure field,
+        // a timeout, a denied request or a missing window.
+        if status == .noValue { onMissing?(window) }
+        guard status == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let editor = value as! AXUIElement
+        guard attr(editor, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return nil }
         #endif
         return Focus(pid: pid, window: window, editor: editor)
     }
@@ -230,15 +240,17 @@ struct Focus: Equatable {
 
     // Electron can leave focus on the web area while a response streams.
     // Only recover from page focus, never from another editor, sheet or window.
-    func composer() -> Focus? {
+    @MainActor
+    func composer(allowed: () -> Bool) async -> Focus? {
+        guard allowed() else { return nil }
         if hasDictate || dictationSend() != nil || stopControl() != nil { return self }
         // An already focused composer can briefly lack its adjacent controls.
         // Only retry discovery on this exact editor, never the action.
         if composerTextArea {
-            let ready = ComposerPolicy.waitForFocus({
-                guard Focus.current() == self else { return nil }
+            let ready = await ComposerPolicy.waitForFocus({
+                guard allowed(), Focus.current() == self else { return nil }
                 return hasDictate || dictationSend() != nil || stopControl() != nil
-            }, pause: { Thread.sleep(forTimeInterval: 0.02) })
+            })
             return ready ? self : nil
         }
         guard ComposerPolicy.canRecover(role: attr(editor, kAXRoleAttribute) as? String ?? "")
@@ -246,8 +258,15 @@ struct Focus: Equatable {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.9
         var todo = [window]
         var match: Focus?
+        var slice = ProcessInfo.processInfo.systemUptime
         while let node = todo.popLast() {
-            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now < deadline else { return nil }
+            if now - slice >= 0.008 {
+                await Task.yield()
+                guard allowed(), Focus.current() == self else { return nil }
+                slice = ProcessInfo.processInfo.systemUptime
+            }
             let role = attr(node, kAXRoleAttribute) as? String
             if role == "AXSheet" || role == "AXDialog" { return nil }
             if role == "AXTextArea" {
@@ -260,23 +279,29 @@ struct Focus: Equatable {
                 todo += children(node)
             }
         }
-        guard let match, let current = Focus.current(), current == self || current == match else { return nil }
+        guard allowed(), ProcessInfo.processInfo.systemUptime < deadline, let match, let current = Focus.current(), current == self || current == match else { return nil }
         return match
     }
 
-    func restoreFocus(from origin: Focus) -> Bool {
+    func requestFocus(from origin: Focus) -> Bool {
         guard let current = Focus.current() else { return false }
         if current == self { return true }
         guard current == origin, current.pid == pid, CFEqual(current.window, window),
               ComposerPolicy.canRecover(role: attr(current.editor, kAXRoleAttribute) as? String ?? ""),
               AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
         else { return false }
-        // Request focus once. Never resend a shortcut or acquire a different editor.
-        return ComposerPolicy.waitForFocus({
-            guard let latest = Focus.current() else { return nil }
+        return true
+    }
+
+    // Only the original editor may become focused. Never repeat the AX action.
+    @MainActor
+    func restoreFocus(from origin: Focus, allowed: () -> Bool) async -> Bool {
+        guard allowed(), requestFocus(from: origin) else { return false }
+        return await ComposerPolicy.waitForFocus({
+            guard allowed(), let latest = Focus.current() else { return nil }
             if latest == self { return true }
             return latest == origin ? false : nil
-        }, pause: { Thread.sleep(forTimeInterval: 0.02) })
+        })
     }
 
     // Accept only the exact action sequence adjacent to one editor. Some
@@ -326,7 +351,9 @@ struct Focus: Equatable {
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }
 
-    var plainWindow: Bool {
+    var plainWindow: Bool { Self.isPlain(window) }
+
+    static func isPlain(_ window: AXUIElement) -> Bool {
         ComposerWindow.allows(role:attr(window,kAXRoleAttribute) as? String,
                               subrole:attr(window,kAXSubroleAttribute) as? String,
                               modal:attr(window,kAXModalAttribute) as? Bool,
@@ -483,7 +510,14 @@ final class Dictation {
     var awaitingReceipt: Bool { receipt != nil }
     var dispatchedPhase: StopPhase? { receipt.map { .dispatched($0.intent) } }
     var stopping: Bool { pending != nil || manualStop != nil || awaitingReceipt }
-    func reset() { observed = nil; pending = nil; manualStop = nil; receipt = nil }
+    private var generation: UInt = 0
+    func reset() {
+        generation &+= 1
+        observed = nil
+        pending = nil
+        manualStop = nil
+        receipt = nil
+    }
 
     private func observeReceipt(_ submitted: Receipt, auto: Bool) -> TriggerResult? {
         var observation = submitted
@@ -503,11 +537,14 @@ final class Dictation {
             if current == focus {
                 evidence = focus.receiptState(auto: auto)
                 if !focus.sameCodex { evidence = (false, false) }
-            } else if !focus.ancestorFocused(current) {
+            } else if !focus.ancestorFocused(current) &&
+                        !(submitted.intent == .steer && current.pid == focus.pid &&
+                          CFEqual(current.window, focus.window) &&
+                          attr(current.editor, kAXRoleAttribute) as? String == "AXButton") {
                 return finish(.dispatched(submitted.intent))
             }
         }
-        // A transient nil/ancestor focus resets stability but consumes the
+        // Temporary page or toolbar focus resets stability but consumes the
         // original deadline. Never re-target the replacement editor.
         let age = ProcessInfo.processInfo.systemUptime - submitted.started
         switch observation.gate.sample(age: age, intact: intact(), empty: evidence.empty, actionable: evidence.actionable) {
@@ -520,12 +557,26 @@ final class Dictation {
 
     // Only inspect the toolbar of a session started here. Never fetch transcript text.
     var observing: Bool { observed != nil || stopping }
-    var retainsFocus: Bool {
-        guard let observed else { return false }
-        guard let current = Focus.current() else { return false }
-        guard VoiceTarget.front?.bundleIdentifier == observed.app.rawValue else { return false }
-        return observed.focus == current || (observed.app == .codex && observed.focus.ancestorFocused(current))
+    enum TrackingFocus { case matched, waiting, lost }
+
+    // Only the start observer may wait through a missing AX value. A gap revokes
+    // auto-send permanently for this session. No takeover, refocus or key retry.
+    func trackingFocus(allowStartupGap: Bool = false) -> TrackingFocus {
+        guard let observed, let front = VoiceTarget.front,
+              front.processIdentifier == observed.focus.pid,
+              front.bundleIdentifier == observed.app.rawValue else { return .lost }
+        var sameWindow = false
+        if let current = Focus.current(onMissing: { sameWindow = CFEqual($0, observed.focus.window) }) {
+            let same = observed.focus == current || (observed.app == .codex && observed.focus.ancestorFocused(current))
+            return same ? .matched : .lost
+        }
+        guard allowStartupGap, sameWindow, !observed.confirmed, observed.app == .codex,
+              ProcessInfo.processInfo.systemUptime - observed.start < 1.5,
+              AXIsProcessTrusted(), observed.focus.plainWindow, observed.input == Self.input else { return .lost }
+        if observed.reason == nil { self.observed?.reason = .recovered }
+        return .waiting
     }
+    var retainsFocus: Bool { trackingFocus() == .matched }
     func activeState() -> PanelState? {
         guard let observed, AXIsProcessTrusted(), retainsFocus,
               observed.focus.plainWindow,
@@ -626,7 +677,8 @@ final class Dictation {
             }
             if !task.triedFocus && elapsed >= 0.35 && focus.stopped && task.gate.submit {
                 task.triedFocus = true
-                _ = focus.restoreFocus(from: current)
+                // The next stop tick verifies focus. Do not stall the main loop.
+                _ = focus.requestFocus(from: current)
             }
             task.gate = StopGate(submit: task.gate.submit)
             pending = task
@@ -686,6 +738,9 @@ final class Dictation {
                 let check = DictationKey.steerCheck(focus.pid)
                 guard check == .verified else { return fail(check.message) }
             }
+            if confirmed.kind == .send && CodexBinding.plainCheck() != .verified {
+                return fail(tr("请检查回车发送设置，未发送", "Check Enter-to-send · Not sent"))
+            }
             if task.review == nil && delivery != .immediate {
                 task.review = ReviewGate(delivery: delivery, count: count, action: intent,
                                          now: ProcessInfo.processInfo.systemUptime)
@@ -695,9 +750,6 @@ final class Dictation {
             guard modifiersClear() else { return fail(tr("修饰键未松开，未发送", "Release modifiers")) }
             if confirmed.kind == .send || alternate {
                 // Dispatch only to this Codex process. No global key or AXPress fallback.
-                guard alternate || CodexBinding.returnAvailable else {
-                    return fail(tr("回车设置待核对，未发送", "Check Return binding"))
-                }
                 guard let events = DictationKey.sendEvents(steering: alternate),
                       let final = focus.finishedAction(), final.kind == confirmed.kind, CFEqual(final.button,confirmed.button),
                       focus.characterCount == count, focus.sameCodex, modifiersClear(),
@@ -770,7 +822,9 @@ final class Dictation {
     }
 
     func trigger(target: pid_t, route: Route, autoSend: Bool, source: Trigger? = nil, expected: Focus? = nil, startOnly: Bool = false,
-                 viaButton: Bool = false) -> TriggerResult {
+                 recoveredFocus: Bool = false, viaButton: Bool = false, stillAllowed: () -> Bool = { true }) async -> TriggerResult {
+        let interrupted = TriggerResult.rejected(tr("操作已取消，请检查原窗口", "Canceled · Check original window"))
+        guard !Task.isCancelled, stillAllowed() else { return interrupted }
         guard !stopping else { return .rejected(tr("正在确认停止", "Checking stop")) }
         guard route != .disabled else {
             reset()
@@ -791,18 +845,26 @@ final class Dictation {
         }
         guard let focus = Focus.current(), focus.pid == pid, expected == nil || expected == focus else {
             reset()
-            return .rejected(route == .codex ? tr("请先选择 Codex 对话", "Select a Codex chat") :
+            return .rejected(route == .codex ? tr("请点入 Codex 输入框", "Focus the Codex editor") :
                 tr("请先点入普通输入框", "Click an editable field first"))
         }
         if route.native != nil && !focus.plainWindow {
             reset()
             return .rejected(tr("请先返回对话窗口", "Return to the chat"))
         }
+        let epoch = generation
+        let baseline = Self.input
+        func allowed() -> Bool {
+            !Task.isCancelled && generation == epoch && Self.input == baseline &&
+                VoiceTarget.front?.processIdentifier == pid && AXIsProcessTrusted() && stillAllowed()
+        }
         // An explicit stop may refocus only the original editor with recording controls.
         var targetFocus = focus
         if route == .codex, observed?.app == .codex, let original = observed?.focus, original != focus,
-           original.ancestorFocused(focus), original.recordingToolbar, original.restoreFocus(from: focus) {
-            targetFocus = original
+           original.ancestorFocused(focus), original.recordingToolbar {
+            let recovered = await original.restoreFocus(from: focus, allowed: allowed)
+            guard allowed() else { return interrupted }
+            if recovered { targetFocus = original }
         }
         if let observed, !SessionGuard.valid(age: ProcessInfo.processInfo.systemUptime - observed.start,
                                              confirmed: observed.confirmed, sameFocus: observed.focus == targetFocus,
@@ -822,12 +884,18 @@ final class Dictation {
             let origin = targetFocus
             // Recall may land on the page instead of the editor. Recover only
             // a unique idle composer in the same window on a start-only request.
-            let candidate = observed == nil ? origin.composer() : origin
-            if startOnly && (observed != nil || candidate?.stopped != true) {
+            let candidate = observed == nil ? await origin.composer(allowed: allowed) : origin
+            guard allowed() else { return interrupted }
+            if (startOnly || recoveredFocus) && (observed != nil || candidate?.stopped != true) {
                 return .rejected(tr("请确认对话和听写状态", "Check chat and dictation"))
             }
-            guard let focus = candidate, focus.composerTextArea,
-                  (observed == nil ? focus.restoreFocus(from: origin) : Focus.current() == focus) else {
+            guard let focus = candidate, focus.composerTextArea else {
+                reset()
+                return .rejected(tr("请选择对话并点入输入框", "Select chat and editor"))
+            }
+            let focused = observed == nil ? await focus.restoreFocus(from: origin, allowed: allowed) : Focus.current() == focus
+            guard allowed() else { return interrupted }
+            guard focused, focus.plainWindow, Focus.current() == focus else {
                 reset()
                 return .rejected(tr("请选择对话并点入输入框", "Select chat and editor"))
             }
@@ -869,7 +937,7 @@ final class Dictation {
                 sameFocus: Focus.current() == focus, stopping: focus.stopControl() != nil)
             let baseline = Self.input
             // A recalled page does not prove this editor was previously selected.
-            let recoveredOnRecall = startOnly && origin != focus
+            let recoveredOnRecall = recoveredFocus || (startOnly && origin != focus)
             let reason = recoveredOnRecall ? ManualReason.recovered : focus.startReason(enabled: autoSend && !viaButton)
             switch method {
             case .shortcut:

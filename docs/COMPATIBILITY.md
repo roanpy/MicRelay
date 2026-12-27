@@ -1,6 +1,25 @@
-# MicRelay 0.9.4 Beta · Build 29 · 兼容性与验收 / Compatibility and verification
+# MicRelay · 兼容性与验收 / Compatibility and verification
 
-## 本次覆盖 / Test environment
+## Build 38
+
+**0.9.9 Beta · 当前构建 / Current build**
+
+| 验证 / Verification | Apple Silicon arm64 | x86_64 via Rosetta |
+| --- | --- | --- |
+| 逻辑 / Policy | 3,636 passed | 3,636 passed |
+| 菜单与设置 / Menu and settings | 中文 + English | 中文 + English |
+| 隔离辅助功能控件 / Isolated AX controls | 39 passed | 39 passed |
+| 独立进程模拟流程 / Synthetic child-process flows | 55 passed | 55 passed |
+
+- macOS 27.3.1。首次并行测试中，Rosetta 有一轮未确认启动，工具栏已出现，无法确认具体原因。加入启动期间焦点缺失的保护并减少测试窗口重复查询后，两套完整流程分别串行通过。没有放宽发送、焦点身份或超时断言。真实冷启动、实体 Intel、macOS 14 和长时间运行仍需验证。
+- 控件准备前只在原 Codex 进程的普通窗口内处理系统明确报告缺少焦点元素的情况。等待过程中更换输入框、出现安全字段或用户操作，均不能据此获得发送权限。出现启动焦点空档时本轮改为手动。模拟的恢复与启动空档均为一次启动、一次停止、零次提交。
+- 插队后工具栏临时获得焦点的模拟流程只发出一次 ⌘Return。原输入框恢复且持续清空才显示清空。无法确认时显示查看对话，仍有可提交文字时提示核对。未读取对话内容或用服务器回执作判断。
+
+On macOS 27.3.1 a parallel Rosetta run initially missed a startup confirmation despite an available toolbar. Its exact cause is unknown. After handling startup focus gaps and removing a redundant fixture lookup, both complete suites passed separately. Recovered starts stopped without submitting. Temporary toolbar focus after steering resulted in one Command-Return and no fallback. These tests do not establish live hardware support or message delivery.
+
+**真人基线 / Live baseline · Build 37** — Codex 26.1218.51550, Enter to send, Queue by default. 双击 Fn 和单次短按 DJI 各验证启停、普通发送和插队。首次出现焦点识别失败，启停复测通过。四条提交由使用者确认全自动，各收到一次。两次插队都未确认本机输入框清空。The initial focus failure resolved on retest. Both Fn and DJI passed stop-only, idle sending and busy steering. All four submissions arrived once without manual input. Neither steer confirmed local clearing. Build 38 still requires live retesting.
+
+## Build 29 · 历史覆盖 / Historical test environment
 
 | 环境 / Platform | 结果 / Evidence |
 | --- | --- |
@@ -106,3 +125,28 @@ The 30 entries are discovery hints. The lookup runs locally when Add app opens. 
 Names may overlap. Check the identifier in the app selector tooltip. ChatGPT uses `com.openai.chat` in the directory. Only `com.openai.codex` selects the Codex adapter. Generic button detection requires explicit dictation controls. Importing rules cannot grant native key dispatch or submission.
 
 系统听写依赖目标应用可编辑区域及系统支持。Apple 列出从“编辑”菜单启动听写的方式。[Apple 听写说明](https://support.apple.com/en-gb/guide/mac-help/mh40584/27/mac/27) Gemini 和 Copilot 也有各自的语音交互入口。目录中的系统听写规则不会启动这些语音会话。[Google Gemini Mac 帮助](https://support.google.com/gemini/answer/17011627?hl=en-8) · [Microsoft Copilot Voice](https://support.microsoft.com/en-us/microsoft-365-copilot/use-your-voice-to-chat-with-microsoft-365-copilot)
+
+## Build 36
+
+**0.9.8 Beta · 按应用自检 / Check setup**
+
+在应用规则页选择一个应用，点右上角的“兼容性自检”。按报告顶部的应用标识确认对象。切换对象、更改快捷键或授权后重新打开报告。自检不会启动目标、切换窗口、注册按键、请求权限或试发消息。
+
+| 检查项 / Check | 可核对 / Checked | 仍需现场验证 / Verify separately |
+| --- | --- | --- |
+| 目标 / Target | 注册应用的精确标识、规则、暂停、固定目标与窗口有效性。 Exact bundle match, rule and pin. | 同名副本、实际对话、光标。 Running copy, conversation and cursor. |
+| 权限与设备 / Access & device | 辅助功能，启用 DJI 时的输入监控及已知接收器状态。 Accessibility and optional DJI access. | 接收器短按、收音、断连恢复。 Button, audio source and recovery. |
+| 触发 / Trigger | 所选应用覆盖键、全局键、Fn 占用与悬浮按钮。 Shortcut priority, Fn conflict and panel. | 目标中的快捷键冲突、输入法和系统听写是否可用。 Live shortcut conflicts, input methods and macOS Dictation. |
+| 听写与提交 / Dictation & submission | 当前方式、测试模式、发送策略和适用的 Codex 键位与版本检查。 Mode, test-only state and applicable Codex checks. | 控件、草稿、停止、焦点和实际送达。 Controls, drafts, stop, focus and receipt. |
+
+Choose an app in App rules and click **Check setup**. Verify its bundle ID. Reopen the report after changes. The report never opens the target, switches windows, registers keys, requests permission or sends a message. An installed copy can differ from the running app. Start with **Controls → Test without sending** in an empty editor. All live checks still apply.
+
+## Build 37
+
+**0.9.9 Beta · 发送保护与焦点恢复 / Send protection and focus recovery**
+
+- Codex 普通自动发送需在桌面端明确选择回车发送。自检和运行时共用同一检查。在当前支持的配置格式中，需有唯一的 `[desktop]` 和 `composerEnterBehavior = "enter"`。设置缺失、不明确、无法读取或有回车键冲突时，保留文字供手动确认。在应用设置里确认后再打开自检，无需手改配置文件。缺少用户快捷键文件本身不代表已选择回车发送。
+- 普通发送不要求忙时排队。只有遇到唯一的排队动作且已选择插队时，才另外检查已验证桌面版本、排队设置和组合键。检查未通过不会改用另一种按键。确认或倒计时期间改变设置，最终发键前会重新检查。自检无法确认实际送达。
+- 焦点恢复只请求一次。应用、窗口、输入、权限变化或重新触发取消等待时，请回到原对话核对录音和文字。取消等待不会替用户停止原有录音。窗口内换对话仍可能复用同一控件，切换前请结束听写。
+
+Normal automatic sending requires an explicit Enter-to-send setting in the Codex desktop app and an available Return key. Check setup and dispatch share the same policy. Missing or ambiguous evidence leaves the draft for manual review. Busy steering via Command-Return also requires a verified app version, queue mode and bindings. The final decision is checked again after confirmation or a countdown. No fallback key is sent. If focus recovery is canceled, check the original recording and draft. Finish dictation before switching chats within one window.

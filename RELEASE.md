@@ -1,54 +1,46 @@
-# MicRelay 0.9.4 Beta · Build 29
+# MicRelay 0.9.9 Beta · Build 38
 
-**临时签名，未经 Apple 公证。macOS 可能阻止打开。**
+**临时签名，未经 Apple 公证，macOS 可能阻止打开。**
 **Ad hoc signed. Not notarized by Apple. macOS may block this build.**
 
-macOS 14+ · Apple Silicon / Intel · MIT
+macOS 14+ · Apple Silicon / Intel · MIT · [中文说明](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.38/README.md) · [English guide](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.38/README.en.md)
 
-## 一键听写，按应用切换
+## 同一按键开始和停止听写
 
-双击 Fn、短按一次 DJI Mic Mini 2 配对键，或使用自定快捷键。用同一方式再次触发即可停止。
+双击 Fn、短按一次 DJI Mic Mini 2 配对键，或使用全局快捷键和悬浮麦克风。开始与停止请用同一种方式。无需 DJI 也能使用。
 
-- **应用快捷键**　在设置的高级页选择并启用应用。可分别为 Codex、Antigravity 和其他应用录入触发键。删除键恢复全局键。
-- **忙时快切**　启用 Codex 原生听写和自动发送后，在菜单栏或浮窗右键菜单选择手动、排队或插队。录音前设置。已有草稿只停止，不自动发送。
-- **常用对话**　在操作页保存一个本机 Codex 对话链接。通过菜单打开后请先核对目标，再按键听写。链接和快捷键不会导出。
-- **通用听写**　可为其他应用选系统听写，或试用听写按钮识别。其他应用均手动发送。
+- **第一次启动**　Codex 窗口已就绪但系统没有返回输入焦点时，短暂等待原窗口内同一输入框。恢复后可以继续听写，这一轮手动发送。不会新建对话。
+- **忙时插队**　发出一次请求后，若工具栏短暂接管焦点，继续观察原输入框。无法确认清空时提示查看当前对话。没有服务端回执，不自动重试。
+- **按应用设置**　在「应用规则」选择 Codex 默认原生听写，配置自动发送、忙时行为与提交时机。普通发送需要明确的回车设置。其他应用可配置系统听写，手动发送。新增兼容性自检、规则导入预览、设备状态和最近操作。
+- **更新前**　备份并退出旧版。校验安装包，将应用拖入「应用程序」，推出映像后打开。沿用原偏好，可能需要重新授权辅助功能和输入监控。先用「操作与设备 → 仅测试启停」验证空输入框。
 
-![Codex 忙时快捷选择](https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.4-beta.29/docs/previews/busy-zh.png)
+![插队后的浮窗反馈示例](https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.38/docs/previews/delivery-zh.png)
 
-[中文说明与截图](https://github.com/roanpy/MicRelay/blob/v0.9.4-beta.29/README.md) · [通用规则示例](https://github.com/roanpy/MicRelay/blob/v0.9.4-beta.29/Examples/system.json)
+## Use the same trigger to start and stop
 
-## Dictation controls for each app
+Double-tap Fn, tap the link button once on DJI Mic Mini 2, use a shortcut or click the floating mic. DJI hardware is optional.
 
-Double-tap Fn, tap the DJI Mic Mini 2 link button once or use a shortcut. Repeat the same gesture to stop.
+- **First use.** When Codex has a window but no focused element, MicRelay briefly waits for a stable editor in that window. Recovered starts require manual submission. No new chat is created.
+- **Busy steering.** If a toolbar briefly takes focus after a request, MicRelay continues observing the original editor. It asks you to check the chat when it cannot verify clearing. There is no delivery receipt and no retry.
+- **Per-app settings.** Choose native Codex under App rules to configure auto-send, timing and busy behavior. Normal sending requires explicit Enter-to-send. Other apps can use macOS Dictation with manual submission. Check setup, preview imports and review recent activity locally.
+- **Before switching.** Back up and quit the old copy. Verify the download, drag the app into Applications, eject the image and launch. Settings carry over. Renew Accessibility and Input Monitoring if prompted. Start with Controls → Test without sending in an empty editor.
 
-- **App shortcuts** — Choose an enabled app in Advanced to record a trigger for it. Delete restores the global binding.
-- **Codex busy actions** — Enable native Codex dictation and auto-send, then choose Manual, Queue or Steer before dictating. Use the menu bar or right-click the floating control. A pre-existing draft blocks automatic submission.
-- **Saved Codex chat** — Save a local chat link under Actions. Open it from the menu, check the destination and trigger dictation separately. Rule exports exclude the link and shortcuts.
-- **Other apps** — Choose macOS Dictation or try dictation button detection. Send manually.
+![Examples of feedback after steering](https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.38/docs/previews/delivery-en.png)
 
-![Codex busy actions](https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.4-beta.29/docs/previews/busy-en.png)
-
-[English guide and screenshots](https://github.com/roanpy/MicRelay/blob/v0.9.4-beta.29/README.en.md) · [Compatibility and test coverage](https://github.com/roanpy/MicRelay/blob/v0.9.4-beta.29/docs/COMPATIBILITY.md)
-
-## 安装与校验 / Installation
-
-下载 DMG 和同名校验文件，在同一目录运行下方命令。退出并备份旧版，再将应用拖入应用程序目录。只运行一个副本。旧版偏好会保留，更新后可能需要重新授权辅助功能和输入监控。首次使用建议先开启“仅测试启停”。
-
-Download the DMG and checksum into one directory and run the command below. Quit and back up the previous copy before installing. Run one copy only. Existing preferences carry over. macOS may require Accessibility and Input Monitoring again. Start with Test without sending.
+## 校验 / Verify
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.4-beta-build29-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.9-beta-build38-universal.dmg.sha256
 ```
 
-## 真人测试 / Live verification
-
-Codex 桌面版 26.1218.51550 使用回车发送、默认排队。双击 Fn 和 DJI 短按分别验证了仅启停、空闲自动发送、忙时插队。每种组合一次，四条提交各收到一次。按键控制与音频来源独立。实体 Intel Mac、长期稳定性和 Antigravity 原生听写仍待验证。
-
-On Codex desktop 26.1218.51550 with Enter to send and Queue as the default, both triggers passed stop-only, idle send and busy steering once each. All four messages arrived once. The button does not select the audio input. Physical Intel Macs, long-term reliability and native Antigravity dictation still need verification.
-
-## SHA-256
+SHA-256
 
 ```text
-5e0292e0a9860b48d837153576ab2f8ddadf3c7e214240f76421e6b9c69571b9  MicRelay-0.9.4-beta-build29-universal.dmg
+890784f2b4026426cd25f60c658b6f8a359c6e8dc99d936883e660517e96cc67  MicRelay-0.9.9-beta-build38-universal.dmg
 ```
+
+## 验证范围 / Coverage
+
+Build 38 在 Apple Silicon 和 Rosetta 下分别完成逻辑、双语界面、隔离控件及模拟流程验证。Fn 与 DJI 的六项真人测试来自 Build 37，包括启停、普通发送和忙时插队，四次提交各收到一次。Build 38 仍需真人复测。详见[验收记录](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.38/docs/COMPATIBILITY.md#build-38)。
+
+Build 38 was checked with automated tests on Apple Silicon and under Rosetta. The six live start/stop, send and steer tests with Fn and DJI were on Build 37. Each of four submissions arrived once. Live verification on Build 38 and physical Intel hardware remains outstanding.

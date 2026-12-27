@@ -146,6 +146,9 @@ extension Controller {
     // silently arm a different combination in that application.
     func triggerShortcut(front: String?) -> Shortcut? {
         guard let id = fixedID ?? front, route(for: id) != .disabled else { return nil }
+        return configuredShortcut(for: id)
+    }
+    func configuredShortcut(for id: String) -> Shortcut? {
         if let saved = appShortcuts[id] { return Shortcut(values: saved) }
         return Shortcut(defaults)
     }

@@ -130,6 +130,7 @@ struct LocalSubmission {
 
 /// A summary of configured inputs, not a hardware, focus or permission probe.
 struct TriggerSummary {
+    let isEmpty: Bool
     let compact: String
     let detail: String
 
@@ -139,6 +140,7 @@ struct TriggerSummary {
         if receiver { labels.append(tr("短按 DJI", "Tap DJI")) }
         if let shortcut { labels.append(shortcut) }
         if panel { labels.append(tr("悬浮窗", "Panel")) }
+        isEmpty = labels.isEmpty
         let none = tr("未设触发", "No trigger")
         let hardwareCount = labels.count - (panel ? 1 : 0)
         if hardwareCount > 1 {

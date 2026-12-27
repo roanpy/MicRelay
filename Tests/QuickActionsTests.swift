@@ -12,6 +12,19 @@ func testQuickActions() {
         NSStatusBar.system.removeStatusItem(client.item)
     }
     let ui = Preferences(owner: client, app: nil)
+    testStartupFocus()
+    testRunner(client)
+    let check = testSetupCheck(client)
+    precondition(ui.checkButton.isHidden)
+    ui.show(.apps)
+    precondition(!ui.checkButton.isHidden && ui.checkButton.isEnabled)
+    precondition(ui.checkButton.frame.maxX == SettingsGrid.page.maxX)
+    precondition(ui.checkButton.frame.minY > SettingsGrid.page.maxY)
+    ui.beginRecording()
+    precondition(!ui.checkButton.isEnabled)
+    ui.capture(53, flags: [])
+    precondition(ui.checkButton.isEnabled)
+    ui.show(.general)
     // Trigger the real control on an isolated, initially disabled sound preference.
     ui.show(.actions)
     precondition(ui.cues.accessibilityRole() == .button && ui.cues.accessibilitySubrole() == .switch)
@@ -174,6 +187,13 @@ func testQuickActions() {
             sheet.appearance = NSAppearance(named: theme)
             try! renderPreview(snapshot, name: "activity" + suffix, folder: folder)
         }
+        let checks = SetupSheet.content(check.rows, id: NativeApp.codex.rawValue)
+        sheet.setContentSize(checks.bounds.size)
+        sheet.contentView = checks
+        for (theme, suffix) in [(NSAppearance.Name.darkAqua, ""), (.aqua, "-light")] {
+            sheet.appearance = NSAppearance(named: theme)
+            try! renderPreview(checks, name: "setup" + suffix, folder: folder)
+        }
         ui.show(.apps)
         try! renderThemes("codex", folder: folder)
         data.set(codex, forKey: "fixedApp")
@@ -335,4 +355,135 @@ func testQuickActions() {
         precondition(RelayEvent.system(action).cue(source: .receiver, enabled: true) == nil)
     }
     print("App directory, manual activation and target refresh passed", all.count)
+}
+
+@MainActor
+private func testSetupCheck(_ client: Controller) -> SetupCheck {
+    var ax = 0, hid = 0
+    let display = DisplayAccess(ax: { ax += 1; return true }, hid: { hid += 1; return false })
+    precondition(display.accessibility && display.accessibility && ax == 1 && hid == 0)
+    precondition(!display.input && !display.input && hid == 1)
+    var cache = DeviceLabels()
+    let first = cache.read(now: 5)
+    precondition(cache.read(now: 5.9) === first && cache.read(now: 6) !== first)
+    let second = cache.read(now: 6)
+    cache.invalidate()
+    precondition(cache.read(now: 6) !== second)
+
+    let data = client.defaults
+    let writer = "org.example.Writer"
+    let installed: (String) -> [String: Any]? = { ["CFBundleIdentifier": $0] }
+    let before = data.dictionaryRepresentation() as NSDictionary
+    precondition(client.setupCheck(for: writer, lookup: { _ in nil }).target == .missing)
+    precondition(client.setupCheck(for: writer, lookup: installed).target == .disabled)
+    precondition(before.isEqual(data.dictionaryRepresentation()) && client.sessionTrigger == nil && !client.voice.observing)
+    data.set([writer: "system"], forKey: "appRules")
+    data.set(true, forKey: "submit")
+    data.set(BusyMode.steer.rawValue, forKey: "busyMode")
+    let codex = NativeApp.codex.rawValue
+    let manual = client.setupCheck(for: writer, lookup: installed)
+    precondition(manual.route == .system && manual.plainReturn == nil && manual.steer == nil && manual.receiver == .off && manual.target == .selected)
+    precondition(manual.finish == tr("系统听写 · 手动发送", "macOS · Manual send"))
+    data.set(codex, forKey: "fixedApp")
+    precondition(client.setupCheck(for: writer, lookup: installed).target == .other)
+    data.set(true, forKey: "lockWindow")
+    let stale = client.setupCheck(for: codex, lookup: installed)
+    precondition(stale.target == .stale && stale.steer == .version && stale.rows.last?.level == .review)
+    client.trial = true
+    let preview = client.setupCheck(for: codex, lookup: installed)
+    precondition(preview.steer == nil && preview.plainReturn == nil)
+    client.trial = false
+    data.set(true, forKey: "paused")
+    precondition(client.setupCheck(for: writer, lookup: installed).target == .paused)
+    data.removeObject(forKey: "paused")
+    client.testing = true
+    precondition(client.setupCheck(for: writer, lookup: installed).target == .counting)
+    client.testing = false
+    data.set(true, forKey: "panelHidden")
+    precondition(client.setupCheck(for: writer, lookup: installed).triggers.isEmpty)
+    data.set([writer: [36, 0]], forKey: "appShortcuts")
+    precondition(client.setupCheck(for: writer, lookup: installed).invalidKey)
+    for key in ["panelHidden", "appRules", "appShortcuts", "busyMode", "submit", "fixedApp", "lockWindow"] {
+        data.removeObject(forKey: key)
+    }
+    let triggers = TriggerSummary(fn: true, receiver: true, shortcut: nil, panel: true)
+    func fixture(_ action: CodexBinding.ReturnCheck, _ receiver: SetupCheck.Receiver = .connected,
+                 plain: CodexBinding.ReturnCheck = .verified) -> SetupCheck {
+        SetupCheck(target: .selected, accessible: true, triggers: triggers, fnConflict: false,
+                   invalidKey: false, receiver: receiver, route: .codex,
+                   finish: tr("再按确认 · 忙时插队", "Confirm · Busy Steer"), defaultBinding: true,
+                   plainReturn: plain, steer: action)
+    }
+    for result in [CodexBinding.ReturnCheck.version, .identity, .binding, .settings, .verified] {
+        let rows = fixture(result).rows
+        precondition(rows.count == 6 && rows.last?.level == (result == .verified ? .info : .review))
+    }
+    for device in [SetupCheck.Receiver.model, .permission, .pending, .connected, .off] {
+        let rows = fixture(.verified, device).rows
+        precondition(rows.contains { $0.level == .review } == (device == .model || device == .permission))
+    }
+    for reason in [CodexBinding.ReturnCheck.binding, .settings] {
+        let warning = fixture(.verified, plain: reason)
+        precondition(warning.rows.last?.level == .review && warning.rows.last?.detail.contains(tr("手动发送", "manually")) == true)
+    }
+    let sample = fixture(.version)
+    let sheet = SetupSheet.make(sample, name: "Codex", id: codex)
+    precondition(sheet.buttons.count == 2 && sheet.accessoryView?.subviews.count == 19)
+    print("Setup checks, display lookup counts and label expiry passed")
+    return sample
+}
+
+@MainActor
+private func testRunner(_ client: Controller) {
+    let runner = client.runner
+    var completed: [String] = []
+    let ready = runIsolated {
+        var started = false
+        runner.start({
+            started = true
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return .requested("stale")
+        }, completion: { completed.append($0.message) })
+        runner.start({ fatalError("overlap") }, completion: { _ in fatalError("duplicate") })
+        while !started { await Task.yield() }
+        client.settingsFocused()
+        precondition(!runner.busy)
+        runner.start({ .requested("current") }, completion: { completed.append($0.message) })
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        return !runner.busy
+    }
+    precondition(ready && completed == ["current"])
+    runner.start({ fatalError("ran after reset") }, completion: { _ in fatalError("stale UI") })
+    client.reset()
+    precondition(!runner.busy)
+    print("Pending trigger cancellation, overlap and stale callback checks passed")
+}
+
+
+@MainActor
+private func testStartupFocus() {
+    typealias Sample = StartupFocus.Sample<Int>
+    func run(_ values: [Sample], expected: Int?, reads: Int) {
+        let passed = runIsolated {
+            var prepares = 0, index = 0
+            let result: Int? = await StartupFocus.resolve(prepare: { prepares += 1 }, sample: {
+                defer { index += 1 }
+                return index < values.count ? values[index] : .missing
+            }, pause: {})
+            return prepares == 1 && index == reads && result == expected
+        }
+        precondition(passed)
+    }
+    run([.missing, .missing, .candidate(1), .candidate(1)], expected: 1, reads: 4)
+    run([.candidate(1), .candidate(2)], expected: nil, reads: 2)
+    run([.candidate(1), .missing, .candidate(1)], expected: nil, reads: 2)
+    run([.missing, .cancel, .candidate(2)], expected: nil, reads: 2)
+    run([], expected: nil, reads: 13)
+    let cancelled = runIsolated {
+        let result: Int? = await StartupFocus.resolve(prepare: {}, sample: { .candidate(1) },
+                                                       pause: { throw CancellationError() })
+        return result == nil
+    }
+    precondition(cancelled)
+    print("Startup focus stability, replacement, timeout and cancellation passed")
 }

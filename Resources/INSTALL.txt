@@ -1,4 +1,4 @@
-MicRelay 0.9.7 Beta · Build 35  ·  macOS 14+  ·  Apple Silicon / Intel
+MicRelay 0.9.9 Beta · Build 38  ·  macOS 14+  ·  Apple Silicon / Intel
 
 这是独立测试版，与旧版共用设置。请先备份，不要同时运行。
 Beta build. Shares preferences with earlier releases. Back up before switching.
@@ -7,8 +7,11 @@ Beta build. Shares preferences with earlier releases. Back up before switching.
 退出旧版并保留备份，将 MicRelay.app 拖入 Applications，推出磁盘映像后打开应用。
 无需 DJI，点悬浮窗主按钮或在设置里录入全局快捷键即可听写。听写需要辅助功能，DJI 按键还需输入监控。
 设置 → 应用规则 → 添加应用，选择已安装的应用，或浏览其他应用。
+点“兼容性自检”核对当前应用、快捷键与权限。不会发起听写或发送消息。
 普通应用请点“选用系统听写”。从“键盘设置”检查听写开关。文字需自行确认和发送。Antigravity 原生听写为实验功能，手动发送。
 在“应用规则”中选择 Codex 默认原生听写，设置自动发送、忙时行为和发送时机。已有草稿只停止。
+普通自动发送需在 Codex 中明确设置回车发送，且无按键冲突。设置不明时保留文字。
+首次找不到焦点时，先点入原对话输入框。若由程序恢复焦点，这一轮请手动发送。
 “已请求”表示已经操作一次。输入框清空不保证送达。结果不明先检查对话与队列，程序不会补发。
 “操作与设备”可查看最近 15 条内存记录并打开 DJI 提示音。跨来源触发仅尝试停止，不发送。
 建议先在“设置 → 操作与设备”开启“仅测试启停”。旧版自动提交设置会保留。退出后测试开关恢复。
@@ -20,11 +23,14 @@ Verify the source and SHA-256 before installing. If blocked, review the source a
 Quit and back up any previous copy. Drag MicRelay.app to Applications, eject the image, then launch.
 Use the floating button or set a global shortcut without DJI. DJI control also requires Input Monitoring.
 In App rules, select native Codex to set auto-send, busy behavior and timing. Existing drafts stay manual.
+Normal auto-send needs explicit Enter-to-send in Codex and an unmodified Return key. If unverified, review the draft and send manually.
+If focus is missing, click the original chat editor. A recovered start requires manual sending.
 A request is attempted once. A cleared editor does not prove delivery. Check the chat and queue before resending.
 Controls shows up to 15 recent in-memory events and optional DJI sounds. Switching triggers can only request stop, never send.
 Start in Settings → Controls → Test without sending until quit. Previous auto-send settings are retained.
 Dictation needs Accessibility. DJI control, double Fn and submission default to off.
 Go to Settings → App rules → Add app. Select an installed app or browse for another.
+Choose “Check setup” to review the app, triggers and permissions without starting dictation or sending a message.
 Select “Use macOS Dictation” and check Keyboard settings. Review and send manually. Antigravity native dictation is experimental and never submits.
 You may need to grant permissions again after an update. To roll back, quit and restore your backup.
 To uninstall, disable launch at login, quit, remove the app and revoke its permissions.

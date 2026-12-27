@@ -164,7 +164,8 @@ func runAppSmokeTests() {
     precondition(!MicMark.appIcon.isTemplate)
     precondition(first.statusDot.superview === first.item.button)
     precondition(first.statusDot.hitTest(.zero) == nil)
-    precondition(first.statusDot.color == (AXIsProcessTrusted() ? .systemGreen : .systemOrange))
+    let readyColor: NSColor = first.lastScope ? .systemGreen : .systemGray
+    precondition(first.statusDot.color == (AXIsProcessTrusted() ? readyColor : .systemOrange))
     precondition(first.menu.item(withTag: 101)?.view?.subviews.count == 4)
     precondition(first.menu.items.filter { $0.badge != nil }.count == 1)
     precondition(first.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
@@ -434,8 +435,12 @@ func runAppSmokeTests() {
     secondSettings.route.selectItem(at: 1)
     secondSettings.changeRoute()
     precondition(next.systemOnly && !secondSettings.submit.isEnabled)
+    let missingTrigger = tr("请在常用中设置触发方式", "Choose a trigger in General")
+    let excluded = tr("就绪 · 此应用未启用", "Ready · App not enabled")
+    let idle = next.lastScope ? missingTrigger : excluded
+    precondition(next.status == idle && !next.enabled && !next.panelShown && !next.fnEnabled)
     next.press()
-    precondition(next.status.hasPrefix(tr("就绪", "Ready")))
+    precondition(next.status == idle && !next.voice.observing && next.sessionTrigger == nil)
     next.setRule(.disabled, for: "example.test")
     precondition(next.rule(for: "example.test") == .disabled && next.rule(for: "example.other") == .inherit)
     next.setRule(.system, for: "example.test")
@@ -459,9 +464,9 @@ func runAppSmokeTests() {
     while next.suspended && ProcessInfo.processInfo.systemUptime < wakeDeadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
-    precondition(!next.suspended && !next.listening && next.status.hasPrefix(tr("就绪", "Ready")))
+    precondition(!next.suspended && !next.listening && next.status == (next.lastScope ? missingTrigger : excluded))
     precondition(!TriggerResult.rejected("OK").accepted && TriggerResult.requested("OK").accepted)
-    precondition(next.voice.trigger(target: getpid(), route: .disabled, autoSend: true).accepted == false)
+    precondition(!runIsolated { await next.voice.trigger(target: getpid(), route: .disabled, autoSend: true) }.accepted)
     precondition(!next.voice.observing)
     precondition(secondSettings.help.action == #selector(Controller.help))
     precondition(secondSettings.fn.action == #selector(Preferences.changeFn))

@@ -8,8 +8,8 @@ name="MicRelay-$version-universal"
 if [[ "$version" == 0.* ]]; then name="MicRelay-$version-beta-build$build-universal"; fi
 dir="$PWD/.build/release"
 mkdir -p "$dir"
-if [[ -e "$dir/$name.dmg" ]]; then
-  echo "Move the existing DMG to a safe location before building this version again." >&2
+if [[ -e "$dir/$name.dmg" || -e "$dir/$name.dmg.sha256" ]]; then
+  echo "Move the existing DMG and checksum to a safe location before building this version again." >&2
   exit 1
 fi
 ./build.sh test
@@ -31,14 +31,23 @@ cp Resources/INSTALL.txt "$stage/INSTALL.txt"
 image="$work/$name.dmg"
 hdiutil create -quiet -volname "MicRelay $version" -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
 hdiutil verify -quiet "$image"
-hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$image"
-trap 'hdiutil detach "$work/mount"' EXIT
+# Select the mount tool before attaching. Never reattach after an error.
+help_text=$(diskutil image attach --help 2>&1 || true)
+if [[ "$help_text" == *"--readOnly"* && "$help_text" == *"--nobrowse"* && "$help_text" == *"--mountPoint"* ]]; then
+  detach=(diskutil eject)
+  diskutil image attach --readOnly --nobrowse --mountPoint "$work/mount" "$image"
+else
+  # Older macOS versions (including the minimum supported deployment).
+  detach=(hdiutil detach)
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$image"
+fi
+trap '"${detach[@]}" "$work/mount"' EXIT
 test "$(readlink "$work/mount/Applications")" = /Applications
 codesign --verify --strict --all-architectures "$work/mount/MicRelay.app"
 diff -qr "$stage/MicRelay.app" "$work/mount/MicRelay.app"
 cmp Resources/INSTALL.txt "$work/mount/INSTALL.txt"
-hdiutil detach "$work/mount"
 trap - EXIT
+"${detach[@]}" "$work/mount"
 mv "$image" "$dir/"
 # Only the unique temporary staging directory created above is disposable.
 rm -rf "$work"

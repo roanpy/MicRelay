@@ -19,6 +19,7 @@ enum FixtureInput {
 var fixtureProcess: Process?
 var fixtureHost = NativeApp.codex
 var fixtureAllowsAlternate = false
+var fixtureMissingFocus = false
 let scenario = CommandLine.arguments.last!
 if CommandLine.arguments.contains("--fixture") {
     let app = NSApplication.shared
@@ -85,6 +86,14 @@ if CommandLine.arguments.contains("--fixture") {
         }
         func clear() {
             if mode == "no-receipt" || mode == "alternateNoReceipt" { return }
+            if mode == "alternateToolbar" {
+                buttons(["Steer"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    self.editor.string = "\n"
+                    self.buttons(["Dictate"])
+                }
+                return
+            }
             if mode == "alternateDelayed" {
                 buttons([])
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
@@ -143,7 +152,9 @@ if CommandLine.arguments.contains("--fixture") {
         }
         app.mainMenu = bar
     }
-    fixture.buttons(["ag","agButton","custom"].contains(scenario) ? ["Start voice input (Ctrl+M)", "Send"] : ["Dictate"])
+    if !scenario.hasPrefix("focus") {
+        fixture.buttons(["ag","agButton","custom"].contains(scenario) ? ["Start voice input (Ctrl+M)", "Send"] : ["Dictate"])
+    }
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: fixture.key)
     if scenario == "windows" {
         let second = NSPanel(contentRect: NSRect(x: 10, y: 80, width: 310, height: 120),
@@ -155,6 +166,10 @@ if CommandLine.arguments.contains("--fixture") {
     panel.orderFrontRegardless()
     panel.makeFirstResponder(editor)
     DispatchQueue.global().async {
+        if scenario.hasPrefix("focus") {
+            _ = FileHandle.standardInput.readData(ofLength: 1)
+            DispatchQueue.main.async { fixture.buttons(["Dictate"]) }
+        }
         _ = FileHandle.standardInput.readData(ofLength: 1)
         DispatchQueue.main.async {
             print(fixture.n.map(String.init).joined(separator: ","))
@@ -167,6 +182,16 @@ if CommandLine.arguments.contains("--fixture") {
 }
 
 guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); exit(2) }
+// Only the parent reads binding preferences. Never use or mutate a real Codex home.
+let home = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixture-" + UUID().uuidString)
+try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+defer { try? FileManager.default.removeItem(at: home) }
+precondition(setenv("CODEX_HOME", home.path, 1) == 0)
+let config = home.appendingPathComponent("config.toml")
+let binding = home.appendingPathComponent("keybindings.json")
+func writeEnter(_ value: String) throws {
+    try "[desktop]\ncomposerEnterBehavior = \"\(value)\"".write(to: config, atomically: true, encoding: .utf8)
+}
 @MainActor func run(_ name: String) throws -> Bool {
     #if SYNTHETIC_INPUT
     FixtureInput.modifiers = []
@@ -180,7 +205,8 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     fixtureProcess = child
     fixtureHost = ["ag","agButton"].contains(name) ? .antigravity : name == "custom" ? NativeApp.buttons(for: "org.example.Writer")! : .codex
     func ready(_ focus: Focus?) -> Bool {
-        fixtureHost == .codex ? focus?.hasDictate == true : focus?.voiceControl()?.match.action == .start
+        if name.hasPrefix("focus") { return focus?.composerTextArea == true && focus?.hasDictate == false }
+        return fixtureHost == .codex ? focus?.hasDictate == true : focus?.voiceControl()?.match.action == .start
     }
     defer { fixtureProcess = nil; if child.isRunning { child.terminate() } }
     let voice = Dictation()
@@ -201,9 +227,40 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         print(name, "fixture unavailable", "controls", ready(current), "length", current?.characterCount as Any)
         return false
     }
+    #if SYNTHETIC_INPUT
+    if name.hasPrefix("focus") {
+        // The child publishes its controls only after the main actor yields.
+        // Cancel or invalidate that exact request before the controls appear.
+        var yielded = false
+        let result = runIsolated {
+            let pending = Task { @MainActor in
+                await voice.trigger(target: focus.pid, route: .codex, autoSend: true, source: .fn,
+                                    expected: focus, startOnly: true)
+            }
+            try? await Task.sleep(nanoseconds: 8_000_000)
+            yielded = true
+            if name == "focusReset" { voice.reset() }
+            if name == "focusCancel" { pending.cancel() }
+            if name == "focusInput" { FixtureInput.clickCount &+= 1 }
+            control.fileHandleForWriting.write(Data([1]))
+            return await pending.value
+        }
+        Thread.sleep(forTimeInterval: 0.25)
+        control.fileHandleForWriting.write(Data([1]))
+        child.waitUntilExit()
+        let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let success = name == "focusReady"
+        let ok = yielded && result.accepted == success && voice.observing == success &&
+            counts == (success ? "1,0,0,0,0" : "0,0,0,0,0")
+        print(name, counts, result.message, ok ? "PASS" : "FAIL")
+        fflush(stdout)
+        return ok
+    }
+    #endif
     if name.hasPrefix("system") {
-        let result = voice.trigger(target: focus.pid, route: .system, autoSend: true, source: .fn,
-                                   expected: focus, startOnly: name == "systemRecall")
+        let result = runIsolated { await voice.trigger(target: focus.pid, route: .system, autoSend: true, source: .fn,
+                                   expected: focus, startOnly: name == "systemRecall") }
         Thread.sleep(forTimeInterval: 0.25)
         control.fileHandleForWriting.write(Data([1]))
         child.waitUntilExit()
@@ -216,7 +273,19 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         return ok
     }
     if name == "windows" || name == "single" {
-        guard let app = NSRunningApplication(processIdentifier: focus.pid) else { print("fixture app unavailable"); return false }
+        // Launch Services can publish a child after AX has exposed its editor.
+        // Pump the main run loop for that same PID only, never restart a case.
+        let limit = ProcessInfo.processInfo.systemUptime + 2
+        var registered = NSRunningApplication(processIdentifier: focus.pid)
+        while registered == nil && child.isRunning && ProcessInfo.processInfo.systemUptime < limit {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+            registered = NSRunningApplication(processIdentifier: focus.pid)
+        }
+        guard let app = registered, !app.isTerminated, child.isRunning,
+              app.processIdentifier == child.processIdentifier, Focus.current() == focus else {
+            print(name, "fixture registration or focus unavailable")
+            return false
+        }
         let lock = WindowLock(app: app, window: focus.window)
         let ok = lock.valid && lock.matches(focus) && !lock.matches(nil) &&
             !lock.matches(Focus(pid: focus.pid, window: focus.editor, editor: focus.editor)) &&
@@ -226,14 +295,27 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         print(name, "lock and window count", ok ? "PASS" : "FAIL")
         return ok
     }
+    try writeEnter("enter")
+    if FileManager.default.fileExists(atPath: binding.path) { try FileManager.default.removeItem(at: binding) }
+    if name == "returnMissing" { try FileManager.default.removeItem(at: config) }
+    if name == "returnChanged" { try writeEnter("cmdIfMultiline") }
+    if name == "returnOverride" {
+        try #"[{"command":"other","key":"Enter"}]"#.write(to: binding, atomically: true, encoding: .utf8)
+    }
     fixtureAllowsAlternate = name.hasPrefix("alternate")
     let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI"].contains(name) ? .receiver : .fn
     let auto = name != "manual"
-    let timing: Delivery = ["confirm","alternateConfirm"].contains(name) ? .confirm : name == "ten" ? .ten :
+    let timing: Delivery = ["confirm","alternateConfirm","returnDuringReview"].contains(name) ? .confirm : name == "ten" ? .ten :
         ["five","mutation","cancel"].contains(name) ? .five : .immediate
     let busy: BusyMode = name == "queue" ? .queue : ["steer","wrong"].contains(name) || name.hasPrefix("alternate") && name != "alternateManual" ? .steer : .manual
-    let first = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
-                              expected: focus, startOnly: true, viaButton: ["agButton","codexButton"].contains(name))
+    let first = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
+                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", viaButton: ["agButton","codexButton"].contains(name)) }
+    if name == "startupGap" {
+        fixtureMissingFocus = true
+        defer { fixtureMissingFocus = false }
+        guard !voice.retainsFocus, voice.trackingFocus(allowStartupGap: true) == .waiting,
+              voice.manualReason == .recovered else { return false }
+    }
     Thread.sleep(forTimeInterval: 0.95)
     // Match the app's bounded startup observation. Never resend the shortcut.
     let deadline = ProcessInfo.processInfo.systemUptime + 1.5
@@ -243,14 +325,19 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         active = voice.activeState()
     }
     guard first.accepted, active != nil else {
-        print(name, "start failed", first.message, focus.plainWindow, focus.recordingToolbar)
+        print(name, "start failed", first.message, focus.plainWindow, focus.recordingToolbar, voice.retainsFocus, voice.observing)
         return false
+    }
+    if name == "startupGap" {
+        fixtureMissingFocus = true
+        defer { fixtureMissingFocus = false }
+        guard voice.trackingFocus(allowStartupGap: true) == .lost else { return false }
     }
     if name == "send" {
         // A fresh recall cannot take over another recording or stop it.
         let other = Dictation()
-        let takeover = other.trigger(target: focus.pid, route: .codex, autoSend: true,
-                                     source: .fn, expected: focus, startOnly: true)
+        let takeover = runIsolated { await other.trigger(target: focus.pid, route: .codex, autoSend: true,
+                                     source: .fn, expected: focus, startOnly: true) }
         guard !takeover.accepted, !other.observing else { return false }
     }
     let stop: TriggerResult
@@ -261,7 +348,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
               !voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: focus.pid, route: .disabled).accepted else { return false }
         stop = voice.stopOnlyAfterSwitch(from: trigger, to: other, pid: focus.pid, route: fixtureHost.route)
     } else {
-        stop = voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger)
+        stop = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger) }
     }
     guard stop.accepted, voice.stopping else { print(name, "stop failed", stop.message); return false }
     #if SYNTHETIC_INPUT
@@ -278,6 +365,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         result = voice.checkStop(auto: auto, mode: busy, delivery: timing)
         if let review = voice.review, !reviewed {
             reviewed = true
+            if name == "returnDuringReview" { try writeEnter("cmdAlways") }
             if name == "cancel" { voice.reset(); break }
             if name == "alternateConfirm" && review.action != .steer { break }
             if timing == .confirm && !voice.confirmReview(source: trigger) { break }
@@ -286,7 +374,7 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
         if voice.awaitingReceipt && elapsed == 0 {
             elapsed = ProcessInfo.processInfo.systemUptime - start
             guard voice.review == nil, !voice.confirmReview(source: trigger),
-                  !voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: true, source: trigger).accepted
+                  !runIsolated({ await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: true, source: trigger) }).accepted
             else { return false }
             #if SYNTHETIC_INPUT
             if name == "alternateAfterKey" { FixtureInput.keyCount &+= 1 }
@@ -300,23 +388,36 @@ guard AXIsProcessTrusted() else { print("AX unavailable. Nothing dispatched."); 
     let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let expected: StopPhase? = ["send","five","ten","confirm"].contains(name) ? .returned :
-        ["manual","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled"].contains(name) ? .steered :
+        ["manual","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled","alternateToolbar"].contains(name) ? .steered :
         ["no-receipt","alternateNoReceipt"].contains(name) ? .textRemaining :
         ["alternateMissing","alternateAfterKey","alternateEnabled","alternateSingle","alternateAttachment"].contains(name) ? .steerRequested : nil
     let events = name.hasPrefix("alternate") && expected != nil ? "1,1,0,0,1" :
         expected == .returned || expected == .sendRequested || name == "no-receipt" ? "1,1,1,0,0" :
         expected == .queued || expected == .steered ? "1,1,0,1,0" : "1,1,0,0,0"
-    let ok = counts == events && expected == result?.phase && (timing == .immediate || reviewed) &&
+    if name == "coldStart" || name == "startupGap" {
+        guard case .preserved(.recovered) = result else { print("cold start failed"); return false }
+    }
+    let returnBlocked = !name.hasPrefix("return") ||
+        (result?.accepted == false && result?.message == tr("请检查回车发送设置，未发送", "Check Enter-to-send · Not sent"))
+    let ok = returnBlocked && counts == events && expected == result?.phase && (timing == .immediate || reviewed) &&
         (name != "five" && name != "ten" || elapsed >= timing.seconds + 0.45) && !voice.observing
     print(name, counts, result?.message ?? "cancelled", ok ? "PASS" : "FAIL")
     fflush(stdout)
     return ok
 }
-var cases = ["swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","single","windows","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
+var cases = ["single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
-cases = ["systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall"] + cases
+cases += ["coldStart","startupGap","alternateToolbar","focusReady","focusCancel","focusReset","focusInput","systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall"]
+cases += ["returnMissing","returnChanged","returnOverride","returnDuringReview"]
 cases += ["alternateDisabled","alternateDelayed","alternateEnabled","alternateMissing","alternateAfterKey","alternateSingle","alternateAttachment","alternateClick","alternateKey","alternateModifier"]
 #endif
-try MainActor.assumeIsolated { for name in cases { if try !run(name) { exit(1) } } }
+let passed = try MainActor.assumeIsolated {
+    for name in cases { if try !run(name) { return false } }
+    return true
+}
+if !passed {
+    try FileManager.default.removeItem(at: home)
+    exit(1)
+}
 print(cases.count, "isolated flows passed")

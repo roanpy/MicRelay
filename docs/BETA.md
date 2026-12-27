@@ -1,18 +1,22 @@
-# MicRelay 0.9.4 Beta · Build 29
+# MicRelay 0.9.9 Beta · Build 38
 
-当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.4 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 38
+
+本版处理 Codex 启动时焦点缺失和插队后的反馈。优先核对[当前测试证据](COMPATIBILITY.md#build-38)、[发布说明](../RELEASE.md)和[回归步骤](WORKFLOWS.md#build-38)。下方各节按历史版本保留。
 
 ## Build 29
 
 - 新增按应用录入快捷键、菜单忙时快切和手动打开常用对话。默认继续跟随前台。应用快捷键、对话 UUID 和发送偏好不随规则导出。
 - 双击 Fn 和 DJI 单次短按各完成仅启停、空闲自动发送、忙时自动插队一次。仅限已验证的 Codex 版本与设置，其他应用仍手动发送。
-- [中英文发布说明](../RELEASE.md) · [自动化覆盖和真人验证](COMPATIBILITY.md) · [按应用设置](WORKFLOWS.md)
+- [Build 29 发布说明](https://github.com/roanpy/MicRelay/releases/tag/v0.9.4-beta.29) · [自动化覆盖和真人验证](COMPATIBILITY.md) · [按应用设置](WORKFLOWS.md)
 
 ## Build 28
 
 - 悬浮图标保留防风毛套、侧键和声波灯。高级页可调浮窗背景不透明度，默认 88%，系统「降低透明度」优先。
 - 已发出请求但无法确认输入框恢复时，短暂显示请求类型和核对提醒。切换应用或输入框刷新都可能中断确认。没有服务端送达回执，切勿根据提示重复发送。
-- [中英文发布说明](../RELEASE.md) · [自动化覆盖和真人验证](COMPATIBILITY.md)
+- [Build 28 发布说明](https://github.com/roanpy/MicRelay/releases/tag/v0.9.4-beta.28) · [自动化覆盖和真人验证](COMPATIBILITY.md)
 
 ## Build 27
 

@@ -293,11 +293,17 @@ enum ComposerPolicy {
     }
 
     // The dispatch target may become focused asynchronously in Electron.
-    static func waitForFocus(_ probe: () -> Bool?, pause: () -> Void) -> Bool {
+    @MainActor
+    static func waitForFocus(_ probe: () -> Bool?,
+                             pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 20_000_000) }) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.4
         for attempt in 0...8 {
-            guard let focused = probe() else { return false }
-            if focused { return true }
-            if attempt < 8 { pause() }
+            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline,
+                  let focused = probe(), ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            if focused { return !Task.isCancelled }
+            if attempt < 8 {
+                do { try await pause() } catch { return false }
+            }
         }
         return false
     }
@@ -498,109 +504,6 @@ enum CodexStart: Equatable {
         return defaultBinding ? .shortcut : .button
     }
 }
-
-enum CodexBinding {
-    static var usesDefault: Bool { checkFile(unchanged) }
-    static var returnAvailable: Bool { checkFile(hasPlainReturn) }
-
-    static func hasPlainReturn(_ data: Data) -> Bool {
-        guard let rows = try? JSONSerialization.jsonObject(with:data) as? [[String:Any]] else { return false }
-        for row in rows {
-            guard let cmd = row["command"] as? String, let key = row["key"] as? String else { return false }
-            let value = key.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
-            if cmd == "composer.submit" || ["return","enter","↩","⏎"].contains(value) { return false }
-        }
-        return true
-    }
-
-    private static var home: URL {
-        ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-    }
-
-    // Only the verified desktop Enter/Queue combination uses Command-Return.
-    // Don't infer defaults from missing fields or from extension documentation.
-    static let verifiedSteerVersions: Set<String> = ["26.1218.51550"]
-
-    enum SteerCheck {
-        case verified, version, settings, binding, identity
-        var message: String {
-            switch self {
-            case .verified: return ""
-            case .version: return tr("版本未验证，未插队", "Unverified version")
-            case .settings: return tr("检查回车与排队设置", "Check Enter & Queue")
-            case .binding: return tr("插队键未核实，未发送", "Check steer binding")
-            case .identity: return tr("目标未核实，未发送", "Check target app")
-            }
-        }
-    }
-
-    static func supportsAlternate(version: String?, settings: String) -> Bool {
-        guard let version, verifiedSteerVersions.contains(version), !settings.contains(String(repeating: "\"", count: 3)),
-              !settings.contains(String(repeating: "'", count: 3)) else { return false }
-        var desktop = false, seen = false
-        var required = ["composerEnterBehavior": #""enter""#, "followUpQueueMode": #""queue""#]
-        for raw in settings.split(whereSeparator: { $0.isNewline }) {
-            let line = raw.prefix(while: { $0 != "#" }).trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") {
-                desktop = line == "[desktop]"
-                if desktop && seen { return false }
-                seen = seen || desktop
-            } else if desktop {
-                let pair = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard let field = pair.first, ["composerEnterBehavior","followUpQueueMode"].contains(field) else { continue }
-                guard pair.count == 2, required.removeValue(forKey: field) == pair[1] else { return false }
-            }
-        }
-        return required.isEmpty
-    }
-
-    static func hasAlternateReturn(_ data: Data) -> Bool {
-        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String:Any]] else { return false }
-        for row in rows {
-            guard let command = row["command"] as? String, let key = row["key"] as? String,
-                  !key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return false }
-            let name = command.lowercased(), binding = key.lowercased()
-            if ["submit","steer","queue","followup"].contains(where: name.contains) ||
-               ["return","enter","↩","⏎","⌤"].contains(where: binding.contains) { return false }
-        }
-        return true
-    }
-
-    // Check identity and version before inspecting either local config file.
-    // An unavailable result never authorizes an alternative key or a retry.
-    static func steerCheck(version: String?, binding: () -> Bool = { checkFile(hasAlternateReturn) },
-                           settings: () -> String? = {
-                               try? String(contentsOf: home.appendingPathComponent("config.toml"), encoding: .utf8)
-                           }) -> SteerCheck {
-        guard let version, verifiedSteerVersions.contains(version) else { return .version }
-        guard binding() else { return .binding }
-        guard let value = settings(), supportsAlternate(version: version, settings: value) else { return .settings }
-        return .verified
-    }
-
-    private static func checkFile(_ check: (Data) -> Bool) -> Bool {
-        let url = home.appendingPathComponent("keybindings.json")
-        do {
-            return check(try Data(contentsOf: url))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return true
-        } catch { return false }
-    }
-
-    static func unchanged(_ data: Data) -> Bool {
-        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return false }
-        for row in rows {
-            guard let cmd = row["command"] as? String, let key = row["key"] as? String else { return false }
-            let compact = key.lowercased().filter { !$0.isWhitespace }
-            guard !compact.isEmpty else { return false }
-            let parts = Set(compact.split(separator: "+").map(String.init))
-            if cmd.lowercased().contains("dictat") || (compact.contains("⇧") && compact.contains("d")) || (parts.contains("d") && parts.contains("shift")) { return false }
-        }
-        return true
-    }
-}
-
 
 enum TextTarget {
     static func allows(role: String?, subrole: String?, enabled: Bool?, editable: Bool?) -> Bool {
