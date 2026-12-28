@@ -8,7 +8,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 58](https://img.shields.io/badge/0.9.9-Beta_58-13665d)
+![Beta 59](https://img.shields.io/badge/0.9.9-Beta_59-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-**New in Build 58**　Click the hand to enable macOS Dictation for one app or mute hover. The panel folds into an edge droplet. **By trigger** can use a preferred microphone for Fn, hotkeys and the floating control, such as Apple EarPods. When it is offline, choose to block startup or fall back to the built-in mic. A DJI press still uses the receiver. Without a saved preference, the built-in mic is used. The latest public GitHub Release remains **Beta 56**.
+**New in Build 59**　Unconfigured and disabled apps stay compact on hover. Click the plus sign to configure dictation. **By trigger** can use a preferred microphone for Fn, hotkeys and the floating control, such as Apple EarPods. When it is offline, choose to block startup or fall back to the built-in mic. A DJI press still uses the receiver. Without a saved preference, the built-in mic is used. The latest public GitHub Release remains **Beta 56**.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
@@ -81,13 +81,15 @@ Quit and back up the previous app. Open the image, drag MicRelay into Applicatio
 
 Other modes ask for confirmation. **Changes to the default input persist and can affect other apps.** Your target app may have its own input setting. A visible receiver does not confirm a transmitter link. If a required input is missing or ambiguous, or switching cannot be confirmed, dictation will not start. [Device matching and limits](docs/WORKFLOWS.md#build-50)
 
-**Using Apple EarPods or another headset**　In **Controls → Input policy**, choose **By trigger**, open **Preferred mic…**, select the headset and save. MicRelay switches the system input at dictation start and leaves it selected afterwards. If the headset is offline, startup is blocked by default; enable **Use built-in mic when unavailable** to fall back. On reconnection, the next dictation uses the preferred device again. Changing or unplugging the input during a recording triggers the existing device-change protection and cancels automatic submission for that session. Check the target app if it overrides the system input. Only a local device UID digest and the fallback choice are saved. Build 58 does not map the inline remote.
+**Using Apple EarPods or another headset**　In **Controls → Input policy**, choose **By trigger**, open **Preferred mic…**, select the headset and save. MicRelay switches the system input at dictation start and leaves it selected afterwards. If the headset is offline, startup is blocked by default; enable **Use built-in mic when unavailable** to fall back. On reconnection, the next dictation uses the preferred device again. Changing or unplugging the input during a recording triggers the existing device-change protection and cancels automatic submission for that session. Check the target app if it overrides the system input. Only a local device UID digest and the fallback choice are saved. Build 59 does not map the inline remote.
 
 <a id="menu"></a>
 
 ## Menu bar and floating control
 
-**Quick app controls**　When following the foreground app, click the hand and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
+**Quick app controls**　Unconfigured apps show a plus sign and disabled apps show a hand. Neither expands on hover. If the foreground app is unavailable during a switch, the panel waits and a click cannot start dictation. A lost window lock has its own prompt.
+
+When following the foreground app, click the plus sign and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
 
 With **Collapse when idle** enabled, the off-for-this-app notice starts folding about 0.55 seconds after the pointer leaves. Near either side it folds into a droplet. Elsewhere it becomes a round button. Reduce Motion skips the animation.
 
@@ -163,7 +165,7 @@ MicRelay does not record audio, read the clipboard or store conversations. Updat
 
 DJI USB `2ca3:4011` is the primary receiver. `2ca3:4008` is experimental. Taking exclusive control of a consumer-control interface may affect other media keys. Disable DJI or quit to release it. Direct Bluetooth, generic headset buttons and physical Intel Macs remain unverified.
 
-**Build 58 coverage**　On Apple Silicon, 3,852 policy checks, UI tests in both languages, 39 isolated controls and 76 simulated flows passed. Preferred input selection, duplicate-name handling, offline blocking, built-in fallback, unplug and reconnect were simulated. Live EarPods switching, physical buttons, live delivery and Intel hardware remain unverified. [Full results](docs/COMPATIBILITY.md#build-58)
+**Build 59 coverage**　On Apple Silicon, 3,852 policy checks, UI tests in both languages, 39 isolated controls and 76 simulated flows passed. Preferred input selection, duplicate-name handling, offline blocking, built-in fallback, unplug and reconnect were simulated. Live EarPods switching, physical buttons, live delivery and Intel hardware remain unverified. [Full results](docs/COMPATIBILITY.md#build-59)
 
 In Build 50 on an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps switched the system input, started and stopped dictation, sent messages in idle Codex chats and steered active work. Rosetta test runs showed intermittent focus loss. See [release notes](RELEASE.md), [verification](docs/COMPATIBILITY.md#build-50), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
 

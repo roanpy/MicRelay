@@ -1,16 +1,18 @@
-# MicRelay 0.9.9 Beta · Build 58
+# MicRelay 0.9.9 Beta · Build 59
 
 **临时签名，未经 Apple 公证，macOS 可能阻止打开。**<br>
 **Ad hoc signed and not notarized by Apple. macOS may block launch.**
 
 macOS 14+ · Apple Silicon / Intel · [中文指南](README.md) · [English guide](README.en.md)
 
-**状态 / Status**　main 分支与本地安装包为 **Build 58**。GitHub Release 最新公开未公证安装包仍为 **Beta 56**，下载链接见 README 顶部。<br>
-**main and the local installer are Build 58.** GitHub Releases still offers **Beta 56**. See the README for public download links.
+**状态 / Status**　main 分支与本地安装包为 **Build 59**。GitHub Release 最新公开未公证安装包仍为 **Beta 56**，下载链接见 README 顶部。<br>
+**main and the local installer are Build 59.** GitHub Releases still offers **Beta 56**. See the README for public download links.
 
 ## 悬浮窗快捷操作
 
-**快速设置当前应用**　跟随前台应用时，点悬浮窗上的手掌，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
+**快速设置当前应用**　未配置的应用显示加号，已停用的应用显示手掌。两者都不会因鼠标经过而展开。切换应用时若暂时找不到前台目标，浮窗显示等待状态，点按不会开始听写。窗口锁定失效时单独提示重新锁定。
+
+跟随前台应用时，点加号，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
 
 开启「空闲时收起悬浮窗」后，移开指针约 0.55 秒，未启用提示开始收拢。靠近左右边缘时缩成水滴，其他位置缩成圆钮。系统开启「减少动态效果」时直接收起。
 
@@ -25,7 +27,9 @@ macOS 14+ · Apple Silicon / Intel · [中文指南](README.md) · [English guid
 
 ## Floating control
 
-**Quick app controls**　When following the foreground app, click the hand and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
+**Quick app controls**　Unconfigured apps show a plus sign and disabled apps show a hand. Neither expands on hover. If the foreground app is unavailable during a switch, the panel waits and a click cannot start dictation. A lost window lock has its own prompt.
+
+When following the foreground app, click the plus sign and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
 
 With **Collapse when idle** enabled, the off-for-this-app notice starts folding about 0.55 seconds after the pointer leaves. Near either side it folds into a droplet. Elsewhere it becomes a round button. Reduce Motion skips the animation.
 
@@ -38,5 +42,5 @@ With **Collapse when idle** enabled, the off-for-this-app notice starts folding 
 
 ## 验证范围 / Test coverage
 
-Build 58 在 Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟；通用安装包通过双架构与签名校验。真实 EarPods 在线切换、耳机拔插、实体按键、真实发送及 Intel 实机尚未验证。<br>
-Build 58 passed 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 simulated flows on Apple Silicon. The universal package passed architecture and signature checks. Live EarPods switching, physical unplugging, live delivery and Intel hardware remain unverified. [测试记录 / Test notes](docs/COMPATIBILITY.md#build-58)
+Build 59 在 Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟；通用安装包通过双架构与签名校验。真实 EarPods 在线切换、耳机拔插、实体按键、真实发送及 Intel 实机尚未验证。<br>
+Build 59 passed 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 simulated flows on Apple Silicon. The universal package passed architecture and signature checks. Live EarPods switching, physical unplugging, live delivery and Intel hardware remain unverified. [测试记录 / Test notes](docs/COMPATIBILITY.md#build-59)

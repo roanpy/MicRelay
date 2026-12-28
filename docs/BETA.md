@@ -1,6 +1,12 @@
-# MicRelay 0.9.9 Beta · Build 58
+# MicRelay 0.9.9 Beta · Build 59
 
 当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 59
+
+未配置的应用显示加号，已停用的应用显示手掌。两者都不会因鼠标经过而展开。切换应用时若暂时找不到前台目标，浮窗显示等待状态，点按不会开始听写。窗口锁定失效时单独提示重新锁定。 发送保护和应用规则保持不变。
+
+Unconfigured apps show a plus sign and disabled apps show a hand. Neither expands on hover. If the foreground app is unavailable during a switch, the panel waits and a click cannot start dictation. A lost window lock has its own prompt. Submission checks and app rules are unchanged.
 
 ## Build 58
 

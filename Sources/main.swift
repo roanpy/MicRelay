@@ -376,6 +376,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     }
 
+    private var panelExclusion: PanelExclusion {
+        let front = NSWorkspace.shared.frontmostApplication
+        return .resolve(front: front?.bundleIdentifier, own: front?.processIdentifier == getpid(),
+                        invalidLock: needsLock && windowLock?.valid != true, target: fixedID,
+                        rule: rule(for: fixedID ?? front?.bundleIdentifier))
+    }
+
     private func refreshPanel() {
         let access = DisplayAccess()
         let message = menuStatus(access)
@@ -395,7 +402,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let inputNotice = ProcessInfo.processInfo.systemUptime < inputHintUntil ? currentInputHint : nil
         floating?.render(state, status: detail, seconds: seconds, canSubmit: sessionTrigger == .panel && auto && !trial,
                          manualReason: auto ? voice.manualReason : nil, source: sessionTrigger, phase: stopPhase, app: voice.sessionApp, countdown: voice.review, targetName: fixedName, delivery: delivery, inputNotice: inputNotice, trial: trial,
-                         mutedApp: state == .excluded && fixedID == nil && rule(for: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) == .disabled)
+                         exclusion: state == .excluded ? panelExclusion : .unconfigured)
     }
 
     @objc func panelAction() {
@@ -404,6 +411,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if voice.review != nil { press(.panel); return }
         switch panelState(DisplayAccess()) {
         case .excluded:
+            guard panelExclusion != .switching else { return }
             let front = NSWorkspace.shared.frontmostApplication
             guard !menuOpen, let change = quickRule(for: front), !change.enabled else {
                 showRuleSettings()

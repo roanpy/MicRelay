@@ -1,5 +1,27 @@
 import Cocoa
 
+// Presentation only. Never use a delayed or cached view of app scope to trigger dictation.
+enum PanelExclusion: Equatable {
+    case unconfigured, disabled, switching, locked, restricted
+
+    static func resolve(front: String?, own: Bool, invalidLock: Bool, target: String?, rule: AppRule) -> Self {
+        if invalidLock { return .locked }
+        guard !own, let front, !front.isEmpty else { return .switching }
+        guard Route.configurable(target ?? front) else { return .restricted }
+        return rule == .disabled ? .disabled : .unconfigured
+    }
+
+    var display: (title: String, hint: String, icon: String) {
+        switch self {
+        case .switching: return (tr("等待前台应用", "Waiting for app"), tr("请切回目标应用", "Return to your app"), "ellipsis")
+        case .locked: return (tr("窗口锁定失效", "Window unavailable"), tr("点按重新锁定", "Review window lock"), "lock.open")
+        case .restricted: return (tr("此应用不支持", "Unsupported app"), tr("点按查看设置", "Review settings"), "hand.raised")
+        case .disabled: return (tr("此应用已停用", "Disabled here"), tr("点按选择听写方式", "Click for options"), "hand.raised")
+        case .unconfigured: return (tr("尚未设置听写", "Not configured"), tr("点按设置此应用", "Set up this app"), "plus")
+        }
+    }
+}
+
 // A panel click must leave the target application's insertion point alone.
 class MenuButton: NSButton {
     override func rightMouseDown(with event: NSEvent) {
@@ -184,7 +206,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     private var save: Timer?
     private var idle: Timer?
     private var folding: Timer?
-    private(set) var quiet = false
+    var quiet: Bool { state == .excluded }
     var idleDelay: TimeInterval { state == .excluded ? 0.55 : (compact ? 0.8 : 1.4) }
     private static let snapDistance: CGFloat = 28
     private func cancelFold() {
@@ -341,7 +363,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         guard compact && !busy && !quiet else { return }
         hoverDelay = Timer.scheduledTimer(withTimeInterval: 0.26, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.hovering, self.isVisible, self.compact, !self.busy,
+                guard let self, self.hovering, self.isVisible, self.compact, !self.busy, !self.quiet,
                       NSEvent.pressedMouseButtons == 0, self.frame.contains(NSEvent.mouseLocation) else { return }
                 self.resize(compact: false)
             }
@@ -625,9 +647,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     func render(_ state: PanelState, status: String, seconds: Int = 0, canSubmit: Bool = false,
                 manualReason: ManualReason? = nil, source: Trigger? = nil, phase: StopPhase? = nil, app: NativeApp? = nil, countdown: ReviewGate? = nil, targetName: String? = nil,
                 delivery: Delivery = .immediate, inputNotice: String? = nil, trial: Bool = false,
-                mutedApp: Bool = false) {
-        quiet = state == .excluded && mutedApp
-        if quiet { hoverDelay?.invalidate() }
+                exclusion: PanelExclusion = .unconfigured) {
+        if state == .excluded { hoverDelay?.invalidate() }
         let changed = self.state != state
         self.state = state
         let sendVisible = state == .recording(true) && canSubmit && !trial
@@ -647,8 +668,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         var action = state.display
         if quiet {
-            action.title = tr("此应用已停用", "Off for this app")
-            action.hint = tr("点手掌重新启用", "Click for options")
+            action = exclusion.display
         }
         heading.toolTip = nil
         heading.stringValue = action.title

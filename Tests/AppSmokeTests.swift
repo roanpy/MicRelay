@@ -239,10 +239,20 @@ func runAppSmokeTests() {
     precondition(first.menu.items.last?.action == #selector(Controller.quit))
     precondition(settings.diagnose.action == #selector(Controller.openAccessibility))
     precondition(settings.inputAccess.action == #selector(Controller.openInput))
-    panel.render(.excluded, status: "", mutedApp: true)
+    panel.render(.excluded, status: "", exclusion: .disabled)
     precondition(panel.quiet && panel.idleDelay < 0.6)
     panel.render(.excluded, status: "")
+    precondition(panel.quiet)
+    let sample = "org.example.App"
+    precondition(PanelExclusion.resolve(front: nil, own: false, invalidLock: false, target: nil, rule: .inherit) == .switching)
+    precondition(PanelExclusion.resolve(front: sample, own: true, invalidLock: false, target: nil, rule: .inherit) == .switching)
+    precondition(PanelExclusion.resolve(front: sample, own: false, invalidLock: true, target: sample, rule: .inherit) == .locked)
+    precondition(PanelExclusion.resolve(front: sample, own: false, invalidLock: false, target: nil, rule: .inherit) == .unconfigured)
+    precondition(PanelExclusion.resolve(front: sample, own: false, invalidLock: false, target: nil, rule: .disabled) == .disabled)
+    precondition(PanelExclusion.resolve(front: "com.apple.Terminal", own: false, invalidLock: false, target: nil, rule: .inherit) == .restricted)
+    panel.render(.ready, status: "")
     precondition(!panel.quiet)
+    panel.render(.excluded, status: "")
     if let box = NSScreen.main?.visibleFrame {
         for x in [box.minX + 24, box.maxX - 44 - 24] {
             panel.setFrameOrigin(NSPoint(x: x, y: box.midY))

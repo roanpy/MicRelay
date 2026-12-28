@@ -1,12 +1,18 @@
 # MicRelay 跨应用操作与验收计划
 
-## Build 58
+<a id="build-58"></a>
 
-**快速设置当前应用**　跟随前台应用时，点悬浮窗上的手掌，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
+## Build 59
+
+**快速设置当前应用**　未配置的应用显示加号，已停用的应用显示手掌。两者都不会因鼠标经过而展开。切换应用时若暂时找不到前台目标，浮窗显示等待状态，点按不会开始听写。窗口锁定失效时单独提示重新锁定。
+
+跟随前台应用时，点加号，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
 
 开启「空闲时收起悬浮窗」后，移开指针约 0.55 秒，未启用提示开始收拢。靠近左右边缘时缩成水滴，其他位置缩成圆钮。系统开启「减少动态效果」时直接收起。
 
-**Quick app controls**　When following the foreground app, click the hand and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
+**Quick app controls**　Unconfigured apps show a plus sign and disabled apps show a hand. Neither expands on hover. If the foreground app is unavailable during a switch, the panel waits and a click cannot start dictation. A lost window lock has its own prompt.
+
+When following the foreground app, click the plus sign and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
 
 With **Collapse when idle** enabled, the off-for-this-app notice starts folding about 0.55 seconds after the pointer leaves. Near either side it folds into a droplet. Elsewhere it becomes a round button. Reduce Motion skips the animation.
 
