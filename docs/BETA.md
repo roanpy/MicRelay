@@ -1,6 +1,12 @@
-# MicRelay 0.9.9 Beta · Build 59
+# MicRelay 0.9.9 Beta · Build 60
 
 当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 60
+
+「任务忙时」按当前前台应用或固定目标的能力显示。只有目标支持自动提交且已启用时才显示。标签与菜单文字对齐，手动、排队、插队三个按钮等宽。
+
+The Busy picker follows the foreground app or pinned target. It appears only when the target supports auto-send and it is enabled. The label aligns with menu text, and Manual, Queue and Steer have equal widths.
 
 ## Build 59
 

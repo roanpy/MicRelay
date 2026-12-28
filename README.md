@@ -8,7 +8,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 59](https://img.shields.io/badge/0.9.9-Beta_59-13665d)
+![Beta 60](https://img.shields.io/badge/0.9.9-Beta_60-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@
 
 > **安装前请注意**　当前测试版采用临时签名，未经 Apple 公证。请先核对下载来源和校验值。
 
-**Build 59 的变化**　未配置与停用应用不再悬停展开。点加号为当前应用设置听写。「按触发方式」可为 Fn、快捷键和悬浮按钮指定首选麦克风，例如 Apple EarPods。耳机离线时可选择阻止启动或回退内置麦克风；DJI 短按仍用接收器。未配置时沿用内置麦克风。GitHub Release 最新公开安装包为 **Beta 56**。
+**Build 60 的变化**　「任务忙时」按当前前台应用或固定目标的能力显示。只有目标支持自动提交且已启用时才显示。标签与菜单文字对齐，手动、排队、插队三个按钮等宽。 GitHub 最新公开安装包为 **Beta 56**。
 
 [安装](#install) · [第一次听写](#start) · [听写收音](#input) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
 
@@ -105,7 +105,7 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
 
 ## 在 Codex 中发送或插队
 
-**设置 → 应用规则 → Codex → 原生听写（默认）**。在这里开启「停止后自动发送」。短指令可以选核对后立即发送，重要内容建议手动核对。录音前可从菜单栏或右键菜单快切忙时处理。
+**设置 → 应用规则 → Codex → 原生听写（默认）**。在这里开启「停止后自动发送」。短指令可以选核对后立即发送，重要内容建议手动核对。当 Codex 是前台应用或固定目标时，可在录音前从菜单栏或右键菜单的「任务忙时」选择手动、排队或插队。
 
 <p align="center"><img src="docs/previews/busy-zh.png" width="250" alt="忙时操作快切"></p>
 

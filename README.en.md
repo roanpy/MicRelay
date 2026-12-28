@@ -8,7 +8,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 59](https://img.shields.io/badge/0.9.9-Beta_59-13665d)
+![Beta 60](https://img.shields.io/badge/0.9.9-Beta_60-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-**New in Build 59**　Unconfigured and disabled apps stay compact on hover. Click the plus sign to configure dictation. **By trigger** can use a preferred microphone for Fn, hotkeys and the floating control, such as Apple EarPods. When it is offline, choose to block startup or fall back to the built-in mic. A DJI press still uses the receiver. Without a saved preference, the built-in mic is used. The latest public GitHub Release remains **Beta 56**.
+**New in Build 60**　The Busy picker follows the foreground app or pinned target. It appears only when the target supports auto-send and it is enabled. The label aligns with menu text, and Manual, Queue and Steer have equal widths. The latest public installer is **Beta 56**.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
@@ -105,7 +105,7 @@ Screenshots use example preferences. Double Fn, DJI control and auto-send defaul
 
 ## Send or steer in Codex
 
-Open **Settings → App rules → Codex → Native (default)**. Enable auto-send here. Review important messages manually. Before recording, change the busy action from the menu bar or the floating control’s context menu.
+Open **Settings → App rules → Codex → Native (default)**. Enable auto-send here. Review important messages manually. When Codex is in front or pinned as the target, use **Busy** in the menu bar or floating control’s context menu before recording.
 
 <p align="center"><img src="docs/previews/busy-en.png" width="250" alt="Busy action picker"></p>
 

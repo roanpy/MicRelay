@@ -1,10 +1,16 @@
 import AppKit
 
+enum StatusMenuLayout {
+    static let width: CGFloat = 274
+    static let textInset: CGFloat = 28
+    static let trailing: CGFloat = 14
+}
+
 extension Controller {
     private func header(model: String, message: String) -> NSMenuItem {
         let row = NSMenuItem(title: message, action: nil, keyEquivalent: "")
         row.tag = 101
-        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 274, height: 58))
+        let panel = NSView(frame: NSRect(x: 0, y: 0, width: StatusMenuLayout.width, height: 58))
         let icon = NSImageView(frame: NSRect(x: 12, y: 12, width: 34, height: 34))
         icon.symbolConfiguration = .init(pointSize: 21, weight: .medium)
         icon.image = MicMark.appIcon
@@ -86,7 +92,7 @@ extension Controller {
         if menu.delegate === self, allowNavigation, let change = quickRule(for: front) {
             menu.addItem(ruleItem(change, name: front?.localizedName ?? change.id))
         }
-        quickActions.populate(menu, owner: self, allowNavigation: allowNavigation)
+        quickActions.populate(menu, owner: self, front: front?.bundleIdentifier, allowNavigation: allowNavigation)
         menuWindow = nil
         if let host = menuHost, let snapshot = WindowLock.capture(menuApp),
            !needsLock || windowLock?.matches(Focus.current()) == true {

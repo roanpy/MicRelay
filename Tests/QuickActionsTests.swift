@@ -315,14 +315,26 @@ func testQuickActions() {
     }
     precondition(picker() == nil && client.menu.item(withTitle: linkTitle) != nil)
     data.set(true, forKey: "submit")
+    precondition(client.busyTarget(front: "com.apple.systempreferences") == nil)
+    precondition(client.busyTarget(front: ag) == nil && client.busyTarget(front: nil) == nil)
+    precondition(client.busyTarget(front: codex) == .codex)
+    data.set(codex, forKey: "fixedApp")
+    precondition(client.busyTarget(front: ag) == .codex)
     for mode in [BusyMode.queue, .manual, .steer] {
         let segment = picker()!
+        let caption = segment.superview!.subviews.compactMap { $0 as? NSTextField }.first!
+        precondition(segment.superview!.bounds.width == client.menu.item(withTag: 101)?.view?.bounds.width)
+        precondition(caption.frame.minX == StatusMenuLayout.textInset)
+        precondition(segment.frame.maxX == segment.superview!.bounds.width - StatusMenuLayout.trailing)
+        precondition(abs(caption.frame.midY - segment.frame.midY) < 0.6)
+        precondition(caption.frame.maxX + 9 <= segment.frame.minX && !caption.stringValue.contains("Codex"))
         segment.selectedSegment = mode.rawValue
         precondition(segment.sendAction(segment.action, to: segment.target))
         ui.refresh()
         precondition(client.busyMode == mode && client.auto && !client.voice.observing)
         precondition(ui.busy.indexOfSelectedItem == mode.rawValue && picker()?.selectedSegment == mode.rawValue)
     }
+    data.removeObject(forKey: "fixedApp")
     precondition(RelayEvent.completion(.preserved(.draft)) == .preserved(.draft))
     let triggers = TriggerSummary(fn: true, receiver: true, shortcut: nil, panel: true)
     precondition(triggers.compact == "Fn / DJI" && triggers.detail.contains("DJI") && triggers.detail.contains("Fn"))
@@ -341,6 +353,7 @@ func testQuickActions() {
     precondition(scroll.hasVerticalScroller && scroll.documentView!.frame.height > scroll.frame.height)
     precondition(scroll.documentView!.isFlipped && scroll.documentView!.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains(RelayEvent.started.title))
     if let folder = ProcessInfo.processInfo.environment["MICRELAY_RULE_PREVIEW"] {
+        data.set(codex, forKey: "fixedApp")
         let view = picker()!.superview!
         let panel = NSPanel(contentRect: view.bounds, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -450,6 +463,7 @@ func testQuickActions() {
     precondition(client.delivery == timingBefore && client.busyMode == .steer && !ui.submit.isEnabled)
     data.set([ag: "antigravity"], forKey: "appRules")
     ui.refresh()
+    data.set(codex, forKey: "fixedApp")
     let stale = picker()!
     client.trial = true
     stale.selectedSegment = 0
