@@ -4,11 +4,11 @@
 
 # MicRelay · Dictation control for Mac
 
-[简体中文](README.md) · **English**　·　[**Download universal DMG**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.50/MicRelay-0.9.9-beta-build50-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.50/MicRelay-0.9.9-beta-build50-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.50)
+[简体中文](README.md) · **English**　·　[**Download universal DMG**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 50](https://img.shields.io/badge/0.9.9-Beta_50-13665d)
+![Beta 56](https://img.shields.io/badge/0.9.9-Beta_56-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -16,6 +16,8 @@
 Start with the microphone you already use. Double-tap Fn in Codex, speak, then double-tap again. A DJI transmitter, a custom shortcut or a floating button works too. **Text stays in the editor by default.** You can enable automatic submission for Codex separately.
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
+
+**New in Beta 56**　Once a transcript is ready, MicRelay cancels automatic submission if it loses focus, can no longer confirm that recording stopped, or misses 0.9 seconds of stability checks. Review the conversation before sending manually.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
@@ -39,7 +41,7 @@ Requires macOS 14 or later. The universal DMG includes Apple Silicon and Intel b
 **Ad hoc signed. Not notarized by Apple.** macOS may block the app. Download the DMG and matching checksum, then run the command below in the download directory. Stop if verification fails. If macOS blocks the app, review the source and build locally.
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.9-beta-build50-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
 ```
 
 Quit and back up the previous app. Open the image, drag MicRelay into Applications, eject the image and launch one copy. Settings carry over, so **check auto-send before dictating**. To roll back, quit the new copy and restore the backup.
@@ -78,6 +80,8 @@ Quit and back up the previous app. Open the image, drag MicRelay into Applicatio
 | Built-in only | Use the Mac’s mic even when a DJI button controls dictation. |
 
 Other modes ask for confirmation. **Changes to the default input persist and can affect other apps.** Your target app may have its own input setting. A visible receiver does not confirm a transmitter link. If a required input is missing or ambiguous, or switching cannot be confirmed, dictation will not start. [Device matching and limits](docs/WORKFLOWS.md#build-50)
+
+**Using Apple EarPods**　Select the headset microphone in macOS System Settings → Sound → Input, then choose **Follow system** in MicRelay. Start and stop with double Fn, a hotkey or the floating button. Check the target app if it overrides the system input. Build 56 does not map the inline remote.
 
 <a id="menu"></a>
 
@@ -155,14 +159,16 @@ MicRelay does not record audio, read the clipboard or store conversations. Updat
 
 DJI USB `2ca3:4011` is the primary receiver. `2ca3:4008` is experimental. Taking exclusive control of a consumer-control interface may affect other media keys. Disable DJI or quit to release it. Direct Bluetooth, generic headset buttons and physical Intel Macs remain unverified.
 
-On an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps switched the system input, started and stopped dictation, sent messages in idle Codex chats and steered active work. Rosetta test runs showed intermittent focus loss. See [release notes](RELEASE.md), [verification](docs/COMPATIBILITY.md#build-50), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
+**Build 56 coverage**　On Apple Silicon, 3,852 policy checks, UI tests in both languages, 39 isolated controls and 76 simulated flows passed. Physical buttons and live delivery still need retesting. [Full results](docs/COMPATIBILITY.md#build-55--56)
+
+In Build 50 on an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps switched the system input, started and stopped dictation, sent messages in idle Codex chats and steered active work. Rosetta test runs showed intermittent focus loss. See [release notes](RELEASE.md), [verification](docs/COMPATIBILITY.md#build-50), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
 
 ## Build from source
 
 Use macOS and the Swift 6.2 toolchain. Review the scripts first. The local build writes `.build/MicRelay.app`. Run `./Tools/package.sh` in a clean checkout to produce a universal DMG and checksum.
 
 ```sh
-git clone --branch v0.9.9-beta.50 https://github.com/roanpy/MicRelay.git
+git clone --branch v0.9.9-beta.56 https://github.com/roanpy/MicRelay.git
 cd MicRelay
 ./build.sh test
 ./build.sh

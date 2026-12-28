@@ -1,27 +1,23 @@
-# MicRelay 0.9.9 Beta · Build 50
+# MicRelay 0.9.9 Beta · Build 56
 
 **临时签名，未经 Apple 公证，macOS 可能阻止打开。**<br>
 **Ad hoc signed and not notarized by Apple. macOS may block launch.**
 
-macOS 14+ · Apple Silicon / Intel · [中文指南](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.50/README.md) · [English guide](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.50/README.en.md)
+macOS 14+ · Apple Silicon / Intel · [中文指南](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.56/README.md) · [English guide](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.56/README.en.md)
 
-## 根据按键选择麦克风
+## 停止后更稳妥
 
-发射器切到了手机，USB 接收器还插在 Mac 上？在「设置 → 操作与设备 → 听写收音」选「按触发方式」。双击 Fn、使用快捷键或点悬浮按钮时用 Mac 内置麦克风。发射器重新连上后，短按 DJI 配对键就能切回接收器。
+- **保留草稿**　听写出现可提交文字后，如果失焦、无法确认已停止或稳定性检查中断达到 0.9 秒，本轮不自动提交。请先检查原对话，避免重复发送。
+- **恢复停止操作**　手动模式也能容忍一次短暂的焦点缺失。只在同一窗口找回原输入框后恢复停止操作，文字留给你核对。
+- **减少误触**　过滤 Fn 重复按下，开始前再次检查指定麦克风。只有 DJI 按键需要输入监控。使用 EarPods 等耳麦时，选择「跟随系统」并在 macOS 选择相应输入，耳机线控暂不映射。
 
-- 默认跟随系统，也可选「优先 DJI」或「仅用内置麦克风」。**切换的是系统默认输入，听写结束后仍然保留。** 接收器在线无法证明发射器已连接，应用也可能自行指定输入。
-- 新安装默认保留文字。仅在支持的 Codex 原生规则中可选自动发送或忙时插队。已有草稿、焦点改变或检测到倒计时期间的编辑时，保留手动发送。提交请求只发一次，请先核对对话再决定是否重发。
-- 「检查更新」可下载并校验新版，或打开 GitHub 发布页。每周提醒默认关闭。安装由你手动完成。
+<p><img width="47%" alt="常用设置" src="https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.56/docs/previews/settings-zh.png"> <img width="47%" alt="Input policy" src="https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.56/docs/previews/actions-en.png"></p>
 
-<p><img width="47%" alt="按触发方式收音" src="https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.50/docs/previews/actions-zh.png"> <img width="47%" alt="By trigger input policy" src="https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.50/docs/previews/actions-en.png"></p>
+## Safer stopping and submission
 
-## Choose a microphone by trigger
-
-If your transmitter is paired with your phone while the receiver stays plugged into your Mac, choose **Settings → Controls → Input policy → By trigger**. Double Fn, a shortcut or the floating button selects the built-in mic. Reconnect the transmitter and tap the DJI button once to switch back to the receiver.
-
-- Follow system is the default. You can also prefer DJI or always use the built-in mic. **System input changes persist after dictation.** A connected receiver cannot confirm the wireless link. Apps may use their own input.
-- Fresh installs keep text for review. Supported native Codex rules can opt into sending or steering a running task. Existing drafts, a focus change or a detected edit during the countdown prevent automatic submission. MicRelay makes one attempt. Check the conversation before resending.
-- Check for updates can download and verify a new beta or open GitHub Releases. Weekly reminders are opt-in. Installation is manual.
+- Once a transcript is actionable, losing focus or stop confirmation, or a sampling gap of 0.9 seconds during stabilization, cancels automatic submission. Check the conversation before sending again.
+- In manual mode, a brief focus gap can recover stop control in the original editor only. Text stays in place for review.
+- Repeated Fn presses during a hold are discarded. MicRelay rechecks the selected input before dictation. For EarPods or another headset, choose **Follow system** and select the microphone in macOS. Inline buttons are not mapped.
 
 ## 安装与校验 / Install and verify
 
@@ -29,7 +25,7 @@ If your transmitter is paired with your phone while the receiver stays plugged i
 Download both assets into one folder. Run this command there and stop if verification fails.
 
 ```sh
-shasum -a 256 -c MicRelay-0.9.9-beta-build50-universal.dmg.sha256
+shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
 ```
 
 退出并备份旧版，把应用拖进 Applications，推出映像后打开。检查辅助功能和自动发送设置。仅 DJI 按键需要输入监控。要回退，退出新版并恢复备份。<br>
@@ -37,5 +33,5 @@ Quit and back up the old app. Drag MicRelay into Applications, eject the image a
 
 ## 验证范围 / Test coverage
 
-在一台 Apple Silicon Mac 上用 Fn 和 DJI Mic Mini 2 验证了输入切换、启停、Codex 普通发送和忙时插队。Rosetta 跨进程测试偶发失焦，单项复测通过，整轮稳定性及实体 Intel Mac 仍待验证。<br>
-Both triggers were tested on one Apple Silicon Mac for input switching, start/stop, send and steer in Codex. Rosetta occasionally lost focus in cross-process tests. Targeted reruns passed. Full-suite reliability and physical Intel Macs remain unverified. [测试记录 / Test notes](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.50/docs/COMPATIBILITY.md#build-50)
+Build 56 在 Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 项跨进程模拟。未复测真实按键和发送。<br>
+Build 56 passed 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 simulated flows on Apple Silicon. Physical triggers, live delivery and Intel execution were not retested. [测试记录 / Test notes](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.56/docs/COMPATIBILITY.md#build-55--56)
