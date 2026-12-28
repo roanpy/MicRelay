@@ -4,11 +4,11 @@
 
 # MicRelay · Mac 听写遥控器
 
-**简体中文** · [English](README.en.md)　·　[**下载通用安装包**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
+**简体中文** · [English](README.en.md)　·　[**下载最新公开安装包（Beta 56）**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 56](https://img.shields.io/badge/0.9.9-Beta_56-13665d)
+![Beta 58](https://img.shields.io/badge/0.9.9-Beta_58-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@
 
 > **安装前请注意**　当前测试版采用临时签名，未经 Apple 公证。请先核对下载来源和校验值。
 
-**Beta 56 的变化**　听写停止后，若已出现可提交文字，焦点或停止状态丢失、稳定性检查间隔达到 0.9 秒都会取消本轮自动发送。先看原对话，再决定是否手动发送。
+**Build 58 的变化**　点手掌可为当前应用启用系统听写或静默提示，浮窗贴边时收成水滴。「按触发方式」可为 Fn、快捷键和悬浮按钮指定首选麦克风，例如 Apple EarPods。耳机离线时可选择阻止启动或回退内置麦克风；DJI 短按仍用接收器。未配置时沿用内置麦克风。GitHub Release 最新公开安装包为 **Beta 56**。
 
 [安装](#install) · [第一次听写](#start) · [听写收音](#input) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
 
@@ -68,24 +68,28 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
 
 ## 听写收音
 
-**发射器切到手机，接收器还插在电脑上？** 在「设置 → 操作与设备 → 听写收音」选择「按触发方式」。这时双击 Fn 会使用 Mac 内置麦克风。发射器连回接收器后，短按 DJI 就能切回无线收音。
+**发射器切到手机，接收器还插在电脑上？** 在「设置 → 操作与设备 → 听写收音」选择「按触发方式」。这时双击 Fn 默认使用 Mac 内置麦克风，也可以点「首选麦克风…」选择 Apple EarPods 等输入。发射器连回接收器后，短按 DJI 就能切回无线收音。
 
 <p align="center"><img src="docs/previews/actions-zh.png" width="550" alt="在操作与设备中选择按触发方式收音"></p>
 
 | 收音方式 | 开始听写时 |
 | --- | --- |
 | 跟随系统（默认） | 保持当前输入，适合耳机和外置声卡。 |
-| 按触发方式 | DJI 短按选接收器。双击 Fn、快捷键和悬浮按钮选内置麦克风。 |
+| 按触发方式 | DJI 短按选接收器。双击 Fn、快捷键和悬浮按钮选首选麦克风，未配置时用内置麦克风。 |
 | 优先 DJI | 找不到可识别的 DJI 输入时改用内置麦克风。 |
 | 仅用内置麦克风 | 用 DJI 控制启停，也由 Mac 本机收音。 |
 
 选择非默认模式需确认。**系统输入的变化会保留，也可能影响其他应用。** 目标应用可单独指定麦克风。接收器在线不保证发射器已连接。需要的麦克风缺失、候选不唯一或切换未确认时，不会开始听写。[设备识别与限制](docs/WORKFLOWS.md#build-50)
 
-**用 Apple EarPods 收音**　先在 macOS「系统设置 → 声音 → 输入」选择耳机麦克风，再将 MicRelay 的「听写收音」设为「跟随系统」。用双击 Fn、快捷键或悬浮按钮启停。目标应用若指定了麦克风，也要检查它的设置。Build 56 不接管耳机线控。
+**选用 Apple EarPods 或其他耳麦**　在「操作与设备 → 听写收音」选择「按触发方式」，点「首选麦克风…」，选中耳机并保存。开始听写时切换系统输入，结束后不会自动切回。耳机不在线时默认阻止开始；勾选「离线时改用内置麦克风」后回退到内置麦克风。重新接入后，下一次听写再选回首选设备。录音中途改变系统输入或拔掉设备，沿用已有设备变更保护，本轮不自动提交。目标应用若指定了麦克风，也要检查它的设置。设置只在本机保存设备 UID 摘要与回退开关。Build 58 不接管耳机线控。
 
 <a id="menu"></a>
 
 ## 菜单栏与悬浮窗
+
+**快速设置当前应用**　跟随前台应用时，点悬浮窗上的手掌，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
+
+开启「空闲时收起悬浮窗」后，移开指针约 0.55 秒，未启用提示开始收拢。靠近左右边缘时缩成水滴，其他位置缩成圆钮。系统开启「减少动态效果」时直接收起。
 
 勾选「单色菜单栏图标」让麦克风跟随菜单栏明暗。确认听写后，旁边的三条声波开始起伏。它们表示听写状态，不测量音量。系统开启「减少动态效果」时声波保持静止。
 
@@ -159,7 +163,7 @@ MicRelay 不录音、不使用剪贴板、不保存对话。默认只在你请�
 
 优先支持 DJI USB `2ca3:4011`，`2ca3:4008` 为实验选项。接管选定的消费控制接口可能影响其他媒体键，关闭 DJI 或退出可释放。蓝牙直连、通用耳机按键和实体 Intel Mac 尚未验证。
 
-**Build 56 验证范围**　Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个模拟流程。真实按键与发送仍需复测。[查看完整记录](docs/COMPATIBILITY.md#build-55--56)
+**Build 58 验证范围**　Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个模拟流程。首选麦克风选择、同名设备区分、离线阻止、内置麦克风回退、拔插与重连模拟通过。真实 EarPods 切换、实体按键、真实发送和 Intel 实机仍待验证。[查看完整记录](docs/COMPATIBILITY.md#build-58)
 
 Build 50 在 Apple Silicon Mac 上实测了双击 Fn 和 DJI Mic Mini 2 短按。两者均完成默认输入切换、听写启停、Codex 普通发送和忙时插队。Rosetta 跨进程测试仍有间歇性焦点丢失。详见[版本说明](RELEASE.md)、[验证范围](docs/COMPATIBILITY.md#build-50)、[工作流](docs/WORKFLOWS.md)和[隐私边界](SECURITY.md)。
 
@@ -168,7 +172,7 @@ Build 50 在 Apple Silicon Mac 上实测了双击 Fn 和 DJI Mic Mini 2 短按�
 使用 macOS、Swift 6.2 工具链，审查脚本后执行。`./build.sh` 在 `.build/MicRelay.app` 生成本机应用。`./Tools/package.sh` 在干净的源码目录生成通用 DMG 和校验文件。
 
 ```sh
-git clone --branch v0.9.9-beta.56 https://github.com/roanpy/MicRelay.git
+git clone https://github.com/roanpy/MicRelay.git
 cd MicRelay
 ./build.sh test
 ./build.sh

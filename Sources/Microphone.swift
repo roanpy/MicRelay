@@ -1,4 +1,5 @@
 import CoreAudio
+import CryptoKit
 import Foundation
 
 /// Local only. A device being present says nothing about the RF link or signal.
@@ -19,16 +20,22 @@ enum MicrophoneMode: String, CaseIterable {
     var detail: String {
         switch self {
         case .system: return tr("沿用当前系统输入。", "Leave the current input unchanged.")
-        case .byTrigger: return tr("按 DJI 用接收器，双击 Fn、快捷键和悬浮按钮用内置麦克风。",
-                                   "Use the receiver for DJI presses and the built-in mic for Fn, shortcuts and the floating control.")
+        case .byTrigger: return tr("按 DJI 用接收器，其他触发方式使用首选麦克风，默认用内置。",
+                                   "Use the receiver for DJI presses and your preferred mic (built-in by default) for other triggers.")
         case .preferDJI: return tr("找不到 DJI 输入时改用内置麦克风。接收器在线时，无法确认发射器是否连接。",
                                    "Use the built-in mic if the DJI input is absent. A connected receiver does not confirm a transmitter link.")
         case .builtIn: return tr("即使按 DJI 按键，也使用 Mac 内置麦克风。", "Use the Mac’s built-in mic even for DJI presses.")
         }
     }
 
-    func resolve(_ trigger: Trigger, devices: [MicInput]) -> MicChoice {
+    func resolve(_ trigger: Trigger, devices: [MicInput], preferred: PreferredMic? = nil) -> MicChoice {
         if self == .system { return .unchanged }
+        if self == .byTrigger, trigger != .receiver, let preferred {
+            let matches = devices.filter { $0.identity == preferred.identity }
+            if matches.count > 1 { return .blocked(.ambiguous) }
+            if let match = matches.first { return .select(match.id) }
+            guard preferred.fallback else { return .blocked(.offline) }
+        }
         let external = devices.filter { $0.kind == .dji }
         let needsDJI = self == .byTrigger ? trigger == .receiver : self == .preferDJI && !external.isEmpty
         let matches = needsDJI ? external : devices.filter { $0.kind == .builtIn }
@@ -42,9 +49,10 @@ enum MicChoice: Equatable {
     case unchanged, select(AudioDeviceID), blocked(MicIssue)
 }
 enum MicIssue: Equatable {
-    case ambiguous, noDJI, noBuiltIn, unavailable, changed
+    case offline, ambiguous, noDJI, noBuiltIn, unavailable, changed
     var message: String {
         switch self {
+        case .offline: return tr("首选麦克风离线，请重新连接", "Reconnect preferred mic")
         case .ambiguous: return tr("多个输入，请手动选择", "Multiple inputs · Choose manually")
         case .noDJI: return tr("未找到 DJI 麦克风", "DJI input not found")
         case .noBuiltIn: return tr("未找到内置麦克风", "No built-in microphone")
@@ -53,10 +61,35 @@ enum MicIssue: Equatable {
         }
     }
 }
+// Keep the Core Audio UID and personal device names out of exports and logs.
+struct PreferredMic: Codable, Equatable {
+    static let key = "preferredTriggerInput"
+    let identity: String
+    let fallback: Bool
+
+    static func read(_ defaults: UserDefaults) -> Self? {
+        guard let data = defaults.data(forKey: key),
+              let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.identity.wholeMatch(of: #/[0-9a-f]{64}/#) != nil else { return nil }
+        return value
+    }
+
+    static func save(_ value: Self?, to defaults: UserDefaults) {
+        guard let value else { defaults.removeObject(forKey: key); return }
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
+    }
+
+    static func fingerprint(_ uid: String) -> String? {
+        guard !uid.isEmpty else { return nil }
+        return SHA256.hash(data: Data(uid.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 struct MicInput: Equatable {
     enum Kind { case builtIn, dji, other }
     let id: AudioDeviceID
     let kind: Kind
+    var identity: String? = nil
 
     static func classify(transport: UInt32, name: String, maker: String) -> Kind {
         if transport == kAudioDeviceTransportTypeBuiltIn { return .builtIn }
@@ -78,14 +111,14 @@ struct MicrophoneRouter {
     var pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 40_000_000) }
 
     func prepare(_ mode: MicrophoneMode, source: Trigger, original: AudioDeviceID?,
-                 allowed: () -> Bool) async -> MicChoice {
+                 preferred: PreferredMic? = nil, allowed: () -> Bool) async -> MicChoice {
         guard mode != .system else { return .unchanged }
         guard let inputs = devices() else { return .blocked(.unavailable) }
-        let choice = mode.resolve(source, devices: inputs)
+        let choice = mode.resolve(source, devices: inputs, preferred: preferred)
         guard case .select(let wanted) = choice else { return choice }
         guard let original, allowed(), !Task.isCancelled, current() == original else { return .blocked(.changed) }
         func verifiedChoice() -> MicChoice {
-            guard let latest = devices(), mode.resolve(source, devices: latest) == choice,
+            guard let latest = devices(), mode.resolve(source, devices: latest, preferred: preferred) == choice,
                   allowed(), !Task.isCancelled, current() == wanted else { return .blocked(.changed) }
             return choice
         }
@@ -143,7 +176,8 @@ extension InputDevice {
         return ids.compactMap { id in
             guard number(id, kAudioDevicePropertyDeviceIsAlive) == 1,
                   number(id, kAudioDevicePropertyDeviceCanBeDefaultDevice, input: true) == 1 else { return nil }
-            return MicInput(id: id, kind: kind(id))
+            return MicInput(id: id, kind: kind(id),
+                            identity: text(id, kAudioDevicePropertyDeviceUID).flatMap(PreferredMic.fingerprint))
         }
     }
     static func setDefault(_ id: AudioDeviceID) -> Bool {

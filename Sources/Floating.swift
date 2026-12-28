@@ -183,6 +183,15 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     private let dot = NSView()
     private var save: Timer?
     private var idle: Timer?
+    private var folding: Timer?
+    private(set) var quiet = false
+    var idleDelay: TimeInterval { state == .excluded ? 0.55 : (compact ? 0.8 : 1.4) }
+    private static let snapDistance: CGFloat = 28
+    private func cancelFold() {
+        folding?.invalidate()
+        folding = nil
+        contentView?.layer?.removeAnimation(forKey: "fold")
+    }
     private var state: PanelState?
     private var automatic: Bool { !prefs.bool(forKey: "manualPanel") }
     private var busy: Bool {
@@ -324,11 +333,12 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        cancelFold()
         hovering = true
         applyAppearance()
         idle?.invalidate()
         hoverDelay?.invalidate()
-        guard compact && !busy else { return }
+        guard compact && !busy && !quiet else { return }
         hoverDelay = Timer.scheduledTimer(withTimeInterval: 0.26, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.hovering, self.isVisible, self.compact, !self.busy,
@@ -348,9 +358,49 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     func scheduleIdle() {
         idle?.invalidate()
         guard automatic, !tucked, !busy else { return }
-        idle = Timer.scheduledTimer(withTimeInterval: compact ? 1.1 : 3, repeats: false) { [weak self] _ in
+        idle = Timer.scheduledTimer(withTimeInterval: idleDelay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isVisible else { return }
+                self.beginFold()
+            }
+        }
+    }
+
+    // Animate only the surface. Keep the window and hit targets still until
+    // completion, and cancel immediately on hover, a drag or a new session.
+    func beginFold() {
+        guard automatic, !busy, !tucked, folding == nil else { return }
+        if frame.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons != 0 {
+            scheduleIdle()
+            return
+        }
+        guard let box = screen?.visibleFrame else { return }
+        let right = frame.midX >= box.midX
+        let gap = right ? box.maxX - frame.maxX : frame.minX - box.minX
+        let edge = gap <= Self.snapDistance
+        guard edge || !compact else { return }
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = contentView?.layer else {
+            collapseIfIdle(pointerInside: false)
+            return
+        }
+        let width: CGFloat = edge ? EdgeDrop.hitSize.width : 44
+        let height: CGFloat = edge ? EdgeDrop.hitSize.height : 44
+        let dx = ((right ? 1 : 0) - layer.anchorPoint.x) * (frame.width - width)
+        let dy = (0.5 - layer.anchorPoint.y) * (frame.height - height)
+        let fold = CABasicAnimation(keyPath: "transform")
+        fold.fromValue = CATransform3DIdentity
+        fold.toValue = CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0),
+                                          width / frame.width, height / frame.height, 1)
+        fold.duration = 0.18
+        fold.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        fold.fillMode = .forwards
+        fold.isRemovedOnCompletion = false
+        layer.add(fold, forKey: "fold")
+        folding = Timer.scheduledTimer(withTimeInterval: fold.duration, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.cancelFold()
+                guard self.isVisible else { return }
                 self.collapseIfIdle(pointerInside: self.frame.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons != 0)
             }
         }
@@ -359,7 +409,12 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     func collapseIfIdle(pointerInside: Bool) {
         guard automatic, !tucked, !busy else { return }
         if pointerInside { scheduleIdle(); return }
-        let edge = screen.map { abs(frame.minX - $0.visibleFrame.minX) < 1 || abs(frame.maxX - $0.visibleFrame.maxX) < 1 } ?? false
+        guard let box = screen?.visibleFrame else { return }
+        let right = frame.midX >= box.midX
+        let edge = (right ? box.maxX - frame.maxX : frame.minX - box.minX) <= Self.snapDistance
+        if edge {
+            setFrameOrigin(NSPoint(x: right ? box.maxX - frame.width : box.minX, y: frame.minY))
+        }
         if edge || !compact { resize(compact: true, tuck: edge) }
     }
 
@@ -369,6 +424,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     }
 
     private func resize(compact: Bool, tuck: Bool = false) {
+        cancelFold()
         let wasCompact = self.compact
         let wasTucked = tucked
         self.compact = compact
@@ -427,7 +483,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
 
     fileprivate func completeDrag() {
         guard let screen else { return }
-        let target = Self.snap(frame, to: screen.visibleFrame, distance: 28)
+        let target = Self.snap(frame, to: screen.visibleFrame, distance: Self.snapDistance)
         if target != frame.origin { setFrameOrigin(target) }
         if tucked && target.x != screen.visibleFrame.minX && target.x + frame.width != screen.visibleFrame.maxX {
             resize(compact: true)
@@ -568,7 +624,10 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
 
     func render(_ state: PanelState, status: String, seconds: Int = 0, canSubmit: Bool = false,
                 manualReason: ManualReason? = nil, source: Trigger? = nil, phase: StopPhase? = nil, app: NativeApp? = nil, countdown: ReviewGate? = nil, targetName: String? = nil,
-                delivery: Delivery = .immediate, inputNotice: String? = nil, trial: Bool = false) {
+                delivery: Delivery = .immediate, inputNotice: String? = nil, trial: Bool = false,
+                mutedApp: Bool = false) {
+        quiet = state == .excluded && mutedApp
+        if quiet { hoverDelay?.invalidate() }
         let changed = self.state != state
         self.state = state
         let sendVisible = state == .recording(true) && canSubmit && !trial
@@ -587,6 +646,10 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         if changed || state == .check { scheduleIdle() }
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         var action = state.display
+        if quiet {
+            action.title = tr("此应用已停用", "Off for this app")
+            action.hint = tr("点手掌重新启用", "Click for options")
+        }
         heading.toolTip = nil
         heading.stringValue = action.title
         hint.stringValue = action.hint

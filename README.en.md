@@ -4,11 +4,11 @@
 
 # MicRelay · Dictation control for Mac
 
-[简体中文](README.md) · **English**　·　[**Download universal DMG**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
+[简体中文](README.md) · **English**　·　[**Download latest public DMG (Beta 56)**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 56](https://img.shields.io/badge/0.9.9-Beta_56-13665d)
+![Beta 58](https://img.shields.io/badge/0.9.9-Beta_58-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-**New in Beta 56**　Once a transcript is ready, MicRelay cancels automatic submission if it loses focus, can no longer confirm that recording stopped, or misses 0.9 seconds of stability checks. Review the conversation before sending manually.
+**New in Build 58**　Click the hand to enable macOS Dictation for one app or mute hover. The panel folds into an edge droplet. **By trigger** can use a preferred microphone for Fn, hotkeys and the floating control, such as Apple EarPods. When it is offline, choose to block startup or fall back to the built-in mic. A DJI press still uses the receiver. Without a saved preference, the built-in mic is used. The latest public GitHub Release remains **Beta 56**.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
@@ -68,24 +68,28 @@ Quit and back up the previous app. Open the image, drag MicRelay into Applicatio
 
 ## Microphone
 
-**Switched the transmitter to your phone but left the receiver plugged into your Mac?** Choose **Settings → Controls → Input policy → By trigger**. Double Fn uses the Mac’s built-in microphone. Once you reconnect the transmitter, tap DJI to use the receiver again.
+**Switched the transmitter to your phone but left the receiver plugged into your Mac?** Choose **Settings → Controls → Input policy → By trigger**. Double Fn uses the Mac’s built-in mic by default; choose **Preferred mic…** to select an input such as Apple EarPods. Once you reconnect the transmitter, tap DJI to use the receiver again.
 
 <p align="center"><img src="docs/previews/actions-en.png" width="550" alt="By trigger selected in Controls"></p>
 
 | Input policy | When dictation starts |
 | --- | --- |
 | Follow system (default) | Keep the current input, including a headset or audio interface. |
-| By trigger | Use the receiver for a DJI press and the built-in mic for double Fn, shortcuts and the floating control. |
+| By trigger | Use the receiver for a DJI press and the preferred mic for double Fn, shortcuts and the floating control. The built-in mic is used when no preference is saved. |
 | Prefer DJI | Use the built-in mic if no recognized DJI input is available. |
 | Built-in only | Use the Mac’s mic even when a DJI button controls dictation. |
 
 Other modes ask for confirmation. **Changes to the default input persist and can affect other apps.** Your target app may have its own input setting. A visible receiver does not confirm a transmitter link. If a required input is missing or ambiguous, or switching cannot be confirmed, dictation will not start. [Device matching and limits](docs/WORKFLOWS.md#build-50)
 
-**Using Apple EarPods**　Select the headset microphone in macOS System Settings → Sound → Input, then choose **Follow system** in MicRelay. Start and stop with double Fn, a hotkey or the floating button. Check the target app if it overrides the system input. Build 56 does not map the inline remote.
+**Using Apple EarPods or another headset**　In **Controls → Input policy**, choose **By trigger**, open **Preferred mic…**, select the headset and save. MicRelay switches the system input at dictation start and leaves it selected afterwards. If the headset is offline, startup is blocked by default; enable **Use built-in mic when unavailable** to fall back. On reconnection, the next dictation uses the preferred device again. Changing or unplugging the input during a recording triggers the existing device-change protection and cancels automatic submission for that session. Check the target app if it overrides the system input. Only a local device UID digest and the fallback choice are saved. Build 58 does not map the inline remote.
 
 <a id="menu"></a>
 
 ## Menu bar and floating control
+
+**Quick app controls**　When following the foreground app, click the hand and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
+
+With **Collapse when idle** enabled, the off-for-this-app notice starts folding about 0.55 seconds after the pointer leaves. Near either side it folds into a droplet. Elsewhere it becomes a round button. Reduce Motion skips the animation.
 
 Select **Monochrome menu icon** to follow the menu bar appearance. Three bars move when dictation is confirmed. They indicate state without measuring audio levels. Reduce Motion keeps them still.
 
@@ -159,7 +163,7 @@ MicRelay does not record audio, read the clipboard or store conversations. Updat
 
 DJI USB `2ca3:4011` is the primary receiver. `2ca3:4008` is experimental. Taking exclusive control of a consumer-control interface may affect other media keys. Disable DJI or quit to release it. Direct Bluetooth, generic headset buttons and physical Intel Macs remain unverified.
 
-**Build 56 coverage**　On Apple Silicon, 3,852 policy checks, UI tests in both languages, 39 isolated controls and 76 simulated flows passed. Physical buttons and live delivery still need retesting. [Full results](docs/COMPATIBILITY.md#build-55--56)
+**Build 58 coverage**　On Apple Silicon, 3,852 policy checks, UI tests in both languages, 39 isolated controls and 76 simulated flows passed. Preferred input selection, duplicate-name handling, offline blocking, built-in fallback, unplug and reconnect were simulated. Live EarPods switching, physical buttons, live delivery and Intel hardware remain unverified. [Full results](docs/COMPATIBILITY.md#build-58)
 
 In Build 50 on an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps switched the system input, started and stopped dictation, sent messages in idle Codex chats and steered active work. Rosetta test runs showed intermittent focus loss. See [release notes](RELEASE.md), [verification](docs/COMPATIBILITY.md#build-50), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
 
@@ -168,7 +172,7 @@ In Build 50 on an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps swit
 Use macOS and the Swift 6.2 toolchain. Review the scripts first. The local build writes `.build/MicRelay.app`. Run `./Tools/package.sh` in a clean checkout to produce a universal DMG and checksum.
 
 ```sh
-git clone --branch v0.9.9-beta.56 https://github.com/roanpy/MicRelay.git
+git clone https://github.com/roanpy/MicRelay.git
 cd MicRelay
 ./build.sh test
 ./build.sh

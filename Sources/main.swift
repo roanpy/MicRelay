@@ -105,7 +105,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var microphoneMode: MicrophoneMode { MicrophoneMode.read(defaults) }
 
     func prepareMicrophone(_ mode: MicrophoneMode, source: Trigger, allowed: () -> Bool) async -> String? {
-        let choice = await MicrophoneRouter().prepare(mode, source: source, original: sessionInput, allowed: allowed)
+        let preference = PreferredMic.read(defaults)
+        let choice = await MicrophoneRouter().prepare(mode, source: source, original: sessionInput,
+                                                      preferred: preference) {
+            allowed() && PreferredMic.read(self.defaults) == preference
+        }
         switch choice {
         case .unchanged: return nil
         case .blocked(let issue): return issue.message
@@ -390,7 +394,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let inputNotice = ProcessInfo.processInfo.systemUptime < inputHintUntil ? currentInputHint : nil
         floating?.render(state, status: detail, seconds: seconds, canSubmit: sessionTrigger == .panel && auto && !trial,
-                         manualReason: auto ? voice.manualReason : nil, source: sessionTrigger, phase: stopPhase, app: voice.sessionApp, countdown: voice.review, targetName: fixedName, delivery: delivery, inputNotice: inputNotice, trial: trial)
+                         manualReason: auto ? voice.manualReason : nil, source: sessionTrigger, phase: stopPhase, app: voice.sessionApp, countdown: voice.review, targetName: fixedName, delivery: delivery, inputNotice: inputNotice, trial: trial,
+                         mutedApp: state == .excluded && fixedID == nil && rule(for: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) == .disabled)
     }
 
     @objc func panelAction() {
@@ -399,9 +404,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if voice.review != nil { press(.panel); return }
         switch panelState(DisplayAccess()) {
         case .excluded:
-            menuApp = NSWorkspace.shared.frontmostApplication
-            settings()
-            preferences?.editEffectiveRule()
+            let front = NSWorkspace.shared.frontmostApplication
+            guard !menuOpen, let change = quickRule(for: front), !change.enabled else {
+                showRuleSettings()
+                return
+            }
+            let choices = NSMenu()
+            choices.addItem(ruleItem(change, name: front?.localizedName ?? change.id))
+            if change.saved != .disabled {
+                choices.addItem(ruleItem(change, name: front?.localizedName ?? change.id, mute: true))
+            }
+            let settings = choices.addItem(withTitle: tr("应用规则…", "App rules…"),
+                                           action: #selector(showRuleSettings), keyEquivalent: "")
+            settings.target = self
+            menuOpen = true
+            defer { menuOpen = false; fn.reset(); floating?.scheduleIdle() }
+            choices.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         case .unconfirmed: reset(); show(tr("请检查原窗口", "Check original app"))
         case .off: press(.panel)
         case .blocked: checkAccess()

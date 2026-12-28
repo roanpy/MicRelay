@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import ServiceManagement
 import UniformTypeIdentifiers
 
@@ -75,6 +76,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     let login = RelaySwitch()
     let receiver = NSPopUpButton()
     let microphone = NSPopUpButton()
+    let preferredInput = NSButton()
     var help: NSButton { sidebar.help }
     private let approve = NSButton()
     private let fnLabel = NSTextField(labelWithString: "")
@@ -331,6 +333,16 @@ final class Preferences: NSPanel, NSWindowDelegate {
         device.textColor = .secondaryLabelColor
         device.lineBreakMode = .byTruncatingTail
         view.addSubview(device)
+        preferredInput.title = tr("首选麦克风…", "Preferred mic…")
+        preferredInput.bezelStyle = .rounded
+        preferredInput.controlSize = .small
+        preferredInput.target = self
+        preferredInput.action = #selector(editPreferredInput)
+        preferredInput.frame = NSRect(x: Grid.trailing - 118, y: 135, width: 118, height: 23)
+        preferredInput.toolTip = tr("选择 Fn、快捷键和悬浮按钮使用的麦克风。",
+                                    "Choose the microphone for Fn, hotkeys and the floating control.")
+        preferredInput.setAccessibilityHelp(preferredInput.toolTip)
+        view.addSubview(preferredInput)
         divider(128)
         row(tr("接收器", "Receiver"), receiver, 107, #selector(changeReceiver))
         test.bezelStyle = .rounded
@@ -1071,9 +1083,37 @@ final class Preferences: NSPanel, NSWindowDelegate {
         microphone.toolTip = owner.microphoneMode.detail
         microphone.setAccessibilityHelp(microphone.toolTip)
         microphone.isEnabled = !owner.testing && !owner.voice.observing && !owner.runner.busy
+        preferredInput.isHidden = owner.microphoneMode != .byTrigger
+        preferredInput.isEnabled = microphone.isEnabled
+        device.frame = Grid.text(137)
+        if !preferredInput.isHidden { device.frame.size.width -= 128 }
         device.stringValue = tr("系统默认输入 · ", "Default input · ") + InputDevice.name
         device.toolTip = device.stringValue
     }
+    @objc func editPreferredInput() {
+        guard sidebar.selection == .actions, attachedSheet == nil, owner.microphoneMode == .byTrigger,
+              !owner.testing, !owner.voice.observing, !owner.runner.busy else { return }
+        let saved = PreferredMic.read(owner.defaults)
+        let picker = PreferredMicPicker(saved: saved, devices: InputDevice.availableInputs() ?? []) {
+            InputDevice.text($0, kAudioObjectPropertyName)
+        }
+        let alert = NSAlert()
+        alert.messageText = tr("Fn、快捷键和悬浮按钮", "Fn, hotkeys and floating button")
+        alert.informativeText = tr(
+            "开始听写时切换系统输入，结束后不切回。首选设备离线时默认不启动听写。DJI 按键仍用接收器。",
+            "Changes the system input at start and leaves it selected. If unavailable, dictation stays off by default. DJI presses still use the receiver.")
+        alert.accessoryView = picker
+        alert.addButton(withTitle: tr("保存", "Save"))
+        alert.addButton(withTitle: tr("取消", "Cancel")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: self) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn, self.owner.microphoneMode == .byTrigger,
+                  !self.owner.testing, !self.owner.voice.observing, !self.owner.runner.busy,
+                  PreferredMic.read(self.owner.defaults) == saved else { return }
+            PreferredMic.save(picker.selection, to: self.owner.defaults)
+            self.refreshInputDevice()
+        }
+    }
+
     @objc func changeMicrophone() {
         let index = microphone.indexOfSelectedItem
         guard sidebar.selection == .actions, attachedSheet == nil, microphone.isEnabled,

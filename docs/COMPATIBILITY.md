@@ -1,8 +1,22 @@
 # MicRelay · 兼容性与验收 / Compatibility and verification
 
+## Build 58
+
+Build 58 为当前 main 分支与本地安装包；GitHub Release 最新公开未公证安装包仍为 Beta 56。Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟场景；通用 DMG 通过 arm64/x86_64 架构与签名校验。
+
+- **悬浮窗**　隔离测试覆盖前台规则选项、过期目标和未知规则拒绝、静默标记、左右吸附、录音中止收缩。真实鼠标交互和动画观感待体验。
+- **已验证（模拟）**：首选麦克风按 UID 摘要匹配；同名设备可区分，重复标识阻止启动；Fn、快捷键和悬浮按钮与 DJI 按键分流；首选设备离线时阻止启动或回退内置麦克风；拔插与重连；旧配置未设置首选时沿用内置麦克风。首选列表不重复显示内置麦克风。
+- **未验证（实机）**：EarPods 未连接，真实在线识别与切换、耳机拔插、录音中途拔掉耳机和重启后的真实设备切换未实测。耳机线控按键未映射，实体 Intel Mac 未验证。
+
+Build 58 is on the main branch and in the local installer; GitHub Release latest public beta remains Beta 56. On Apple Silicon, 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 synthetic flows passed. The universal DMG passed arm64/x86_64 architecture and signature verification.
+
+- **Floating control**　Isolated checks cover rule choices, rejecting stale targets and unknown rules, muted hover state, both edges and cancellation during recording. Live pointer interaction and animation quality remain unverified.
+- **Verified in simulation**: UID-digest matching, duplicate names and identities, separation between Fn/hotkey/floating triggers and the DJI button, offline blocking or built-in fallback, unplug and reconnect, and legacy defaults without a preference using the built-in mic. The picker does not duplicate the built-in microphone.
+- **Not verified on hardware**: EarPods were offline during checks. Live online selection, physical unplug/replug, unplugging during recording and switching after relaunch were not tested. Inline remote buttons are not mapped, and physical Intel Macs remain unverified.
+
 ## Build 55 / 56
 
-Build 56 为本地部署版。Apple Silicon 上 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟场景通过。测试子进程运行时请求及时调度，保留原超时和断言。生产代码在窗口子控件或相邻控件角色读取不全时拒绝自动提交。
+Apple Silicon 上 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟场景通过。测试子进程运行时请求及时调度，保留原超时和断言。生产代码在窗口子控件或相邻控件角色读取不全时拒绝自动提交。
 
 Build 55 锁屏时无法识别模拟窗口。解锁后两次完整模拟分别通过 74/76 和 75/76，回执判定两例和冷启动一例有间歇失败，定向复测分别通过 8/8 和 5/5。Build 56 的整轮通过不能证明间歇问题已消失。未测试真人按键、真实投递、物理睡眠或 Intel 运行。
 

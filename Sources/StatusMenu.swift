@@ -81,6 +81,11 @@ extension Controller {
             add(resume ? tr("结束测试，恢复自动发送", "End test and restore auto-send")
                        : tr("结束听写测试", "End dictation test"), "checkmark.circle", #selector(endTrial))
         }
+        // Context menus may request their contents before menuWillOpen.
+        let front = menuOpen ? menuApp : NSWorkspace.shared.frontmostApplication
+        if menu.delegate === self, allowNavigation, let change = quickRule(for: front) {
+            menu.addItem(ruleItem(change, name: front?.localizedName ?? change.id))
+        }
         quickActions.populate(menu, owner: self, allowNavigation: allowNavigation)
         menuWindow = nil
         if let host = menuHost, let snapshot = WindowLock.capture(menuApp),

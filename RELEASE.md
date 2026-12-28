@@ -1,37 +1,42 @@
-# MicRelay 0.9.9 Beta · Build 56
+# MicRelay 0.9.9 Beta · Build 58
 
 **临时签名，未经 Apple 公证，macOS 可能阻止打开。**<br>
 **Ad hoc signed and not notarized by Apple. macOS may block launch.**
 
-macOS 14+ · Apple Silicon / Intel · [中文指南](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.56/README.md) · [English guide](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.56/README.en.md)
+macOS 14+ · Apple Silicon / Intel · [中文指南](README.md) · [English guide](README.en.md)
 
-## 停止后更稳妥
+**状态 / Status**　main 分支与本地安装包为 **Build 58**。GitHub Release 最新公开未公证安装包仍为 **Beta 56**，下载链接见 README 顶部。<br>
+**main and the local installer are Build 58.** GitHub Releases still offers **Beta 56**. See the README for public download links.
 
-- **保留草稿**　听写出现可提交文字后，如果失焦、无法确认已停止或稳定性检查中断达到 0.9 秒，本轮不自动提交。请先检查原对话，避免重复发送。
-- **恢复停止操作**　手动模式也能容忍一次短暂的焦点缺失。只在同一窗口找回原输入框后恢复停止操作，文字留给你核对。
-- **减少误触**　过滤 Fn 重复按下，开始前再次检查指定麦克风。只有 DJI 按键需要输入监控。使用 EarPods 等耳麦时，选择「跟随系统」并在 macOS 选择相应输入，耳机线控暂不映射。
+## 悬浮窗快捷操作
 
-<p><img width="47%" alt="常用设置" src="https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.56/docs/previews/settings-zh.png"> <img width="47%" alt="Input policy" src="https://raw.githubusercontent.com/roanpy/MicRelay/v0.9.9-beta.56/docs/previews/actions-en.png"></p>
+**快速设置当前应用**　跟随前台应用时，点悬浮窗上的手掌，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
 
-## Safer stopping and submission
+开启「空闲时收起悬浮窗」后，移开指针约 0.55 秒，未启用提示开始收拢。靠近左右边缘时缩成水滴，其他位置缩成圆钮。系统开启「减少动态效果」时直接收起。
 
-- Once a transcript is actionable, losing focus or stop confirmation, or a sampling gap of 0.9 seconds during stabilization, cancels automatic submission. Check the conversation before sending again.
-- In manual mode, a brief focus gap can recover stop control in the original editor only. Text stays in place for review.
-- Repeated Fn presses during a hold are discarded. MicRelay rechecks the selected input before dictation. For EarPods or another headset, choose **Follow system** and select the microphone in macOS. Inline buttons are not mapped.
+## 首选麦克风配置
 
-## 安装与校验 / Install and verify
+- 「操作与设备 → 听写收音 → 按触发方式」新增「首选麦克风…」。可配置 Apple EarPods 或其他 Core Audio 输入。DJI 短按仍使用接收器；双击 Fn、快捷键和悬浮按钮使用首选设备，未配置时沿用内置麦克风。
+- 只在本机保存设备 UID 摘要与回退开关，不随应用规则导出。设备离线时默认阻止开始听写；勾选「离线时改用内置麦克风」后回退。重新连接后下一次听写选回首选设备。
+- 录音过程中改变系统输入或拔掉设备，沿用已有设备变更保护，取消本轮自动提交。耳机线控按键未映射。
+- 保留 Build 56 的发送保护：出现可提交文字后，失焦、停止状态丢失或稳定性检查中断达到 0.9 秒都会取消本轮自动发送。
 
-将下方两个附件下载到同一目录，在该目录执行以下命令。校验失败请勿安装。<br>
-Download both assets into one folder. Run this command there and stop if verification fails.
+<p><img width="47%" alt="按触发方式收音" src="docs/previews/actions-zh.png"> <img width="47%" alt="By trigger input policy" src="docs/previews/actions-en.png"></p>
 
-```sh
-shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
-```
+## Floating control
 
-退出并备份旧版，把应用拖进 Applications，推出映像后打开。检查辅助功能和自动发送设置。仅 DJI 按键需要输入监控。要回退，退出新版并恢复备份。<br>
-Quit and back up the old app. Drag MicRelay into Applications, eject the image and launch. Review Accessibility and auto-send settings. Only the DJI button needs Input Monitoring. To roll back, quit and restore the previous app.
+**Quick app controls**　When following the foreground app, click the hand and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
+
+With **Collapse when idle** enabled, the off-for-this-app notice starts folding about 0.55 seconds after the pointer leaves. Near either side it folds into a droplet. Elsewhere it becomes a round button. Reduce Motion skips the animation.
+
+## Preferred microphone
+
+- **Controls → Input policy → By trigger** now offers **Preferred mic…** for Apple EarPods or another Core Audio input. A DJI press still uses the receiver; double Fn, hotkeys and the floating control use the preferred device. Without a saved preference, the built-in mic is used.
+- Only a local device UID digest and the fallback choice are stored. The preference is not exported with app rules. When the preferred device is offline, startup is blocked by default; enable **Use built-in mic when unavailable** to fall back. After reconnection, the next dictation selects the preferred device again.
+- Changing or unplugging the input during a recording triggers the existing device-change protection and cancels automatic submission for that session. Inline remote buttons are not mapped.
+- Build 56 submission safeguards remain: once a transcript is ready, focus or stop-status loss, or a stability-sampling gap of 0.9 seconds, cancels automatic submission.
 
 ## 验证范围 / Test coverage
 
-Build 56 在 Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 项跨进程模拟。未复测真实按键和发送。<br>
-Build 56 passed 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 simulated flows on Apple Silicon. Physical triggers, live delivery and Intel execution were not retested. [测试记录 / Test notes](https://github.com/roanpy/MicRelay/blob/v0.9.9-beta.56/docs/COMPATIBILITY.md#build-55--56)
+Build 58 在 Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟；通用安装包通过双架构与签名校验。真实 EarPods 在线切换、耳机拔插、实体按键、真实发送及 Intel 实机尚未验证。<br>
+Build 58 passed 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 simulated flows on Apple Silicon. The universal package passed architecture and signature checks. Live EarPods switching, physical unplugging, live delivery and Intel hardware remain unverified. [测试记录 / Test notes](docs/COMPATIBILITY.md#build-58)

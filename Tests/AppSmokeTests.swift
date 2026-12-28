@@ -239,7 +239,32 @@ func runAppSmokeTests() {
     precondition(first.menu.items.last?.action == #selector(Controller.quit))
     precondition(settings.diagnose.action == #selector(Controller.openAccessibility))
     precondition(settings.inputAccess.action == #selector(Controller.openInput))
+    panel.render(.excluded, status: "", mutedApp: true)
+    precondition(panel.quiet && panel.idleDelay < 0.6)
+    panel.render(.excluded, status: "")
+    precondition(!panel.quiet)
     if let box = NSScreen.main?.visibleFrame {
+        for x in [box.minX + 24, box.maxX - 44 - 24] {
+            panel.setFrameOrigin(NSPoint(x: x, y: box.midY))
+            panel.collapseIfIdle(pointerInside: true)
+            precondition(!panel.tucked)
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+               !panel.frame.contains(NSEvent.mouseLocation), NSEvent.pressedMouseButtons == 0 {
+                panel.beginFold()
+                precondition(panel.contentView?.layer?.animation(forKey: "fold") != nil)
+                panel.render(.recording(false), status: "")
+                precondition(panel.contentView?.layer?.animation(forKey: "fold") == nil && !panel.compact)
+                panel.render(.excluded, status: "")
+            }
+            panel.collapseIfIdle(pointerInside: false)
+            precondition(panel.tucked && (panel.frame.minX == box.minX || panel.frame.maxX == box.maxX))
+            panel.render(.recording(false), status: "")
+            panel.collapseIfIdle(pointerInside: false)
+            precondition(!panel.compact && !panel.tucked)
+            panel.render(.off, status: "")
+            panel.updateMode()
+            precondition(panel.idleDelay > 0.55)
+        }
         for x in [box.minX, box.maxX - 44] {
             panel.setFrameOrigin(NSPoint(x: x, y: box.midY))
             panel.collapseIfIdle(pointerInside: false)

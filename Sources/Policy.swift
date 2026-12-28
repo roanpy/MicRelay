@@ -244,7 +244,7 @@ enum PanelState: Equatable {
 
     var display: (title: String, hint: String, icon: String) {
         switch self {
-        case .excluded: return (tr("此应用未启用", "Off for this app"), tr("点按修改应用设置", "Edit app setting"), "hand.raised.fill")
+        case .excluded: return (tr("此应用未启用", "Off for this app"), tr("点手掌设置听写", "Click for app options"), "hand.raised.fill")
         case .off: return (tr("快捷听写", "Dictation"), tr("点按切换听写", "Toggle dictation"), "power")
         case .multiple: return (tr("接收器过多", "Multiple receivers"), tr("只保留一个同型号设备", "Keep one connected"), "xmark")
         case .waiting: return (tr("无接收器", "No receiver"), tr("点按结束测试", "End test"), "arrow.clockwise")

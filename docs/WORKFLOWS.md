@@ -1,5 +1,31 @@
 # MicRelay 跨应用操作与验收计划
 
+## Build 58
+
+**快速设置当前应用**　跟随前台应用时，点悬浮窗上的手掌，选择「启用系统听写」或「停用并静默提示」。启用只保存规则，下一次触发才开始听写，文字由你手动发送。右键悬浮窗可在当前应用停用听写。停用后经过图标不再展开，点水滴再点手掌可重新设置。要恢复 Codex 原生听写，请在「应用规则」里选择「原生听写（默认）」。
+
+开启「空闲时收起悬浮窗」后，移开指针约 0.55 秒，未启用提示开始收拢。靠近左右边缘时缩成水滴，其他位置缩成圆钮。系统开启「减少动态效果」时直接收起。
+
+**Quick app controls**　When following the foreground app, click the hand and choose **Enable macOS Dictation** or **Disable and mute hover**. Enabling only saves a rule. Trigger again to dictate and send manually. Right-click the floating control to disable dictation in that app. Hovering no longer expands it. Click the droplet, then the hand to change the rule. To restore native Codex dictation, select **Native (default)** in **App rules**.
+
+With **Collapse when idle** enabled, the off-for-this-app notice starts folding about 0.55 seconds after the pointer leaves. Near either side it folds into a droplet. Elsewhere it becomes a round button. Reduce Motion skips the animation.
+
+快速设置仅用于空闲、未固定目标且可配置的前台应用。菜单打开后会复核进程和规则。切换目标、未知规则或受限应用不会被快速改写。静默通过已有的应用停用规则保存，仍可通过设置修改。
+
+Quick edits are limited to eligible foreground apps when idle and unpinned. The process and rule are checked again on selection. A different target, an unknown rule or a restricted app blocks the edit. Muting uses the existing disabled rule, which can also be changed in Settings.
+
+## Build 57
+
+**首选麦克风**　在「操作与设备 → 听写收音」选择「按触发方式」，点「首选麦克风…」。耳机接入后选择它并保存。双击 Fn、全局或应用快捷键、悬浮按钮会在开始听写时选择该设备。DJI 按键仍使用接收器。未配置时沿用内置麦克风。列表默认项代表内置麦克风，不重复列出系统内置设备。选回「内置麦克风（默认）」可清除首选项。
+
+- 首选设备离线时默认不启动。可勾选「离线时改用内置麦克风」。重连后下次开始时重新识别。遇到重复标识或切换过程中设备发生变化，取消启动。同名但标识不同的设备显示后缀以便区分。录音开始后改变系统输入或拔出首选设备，沿用设备变更保护并取消本轮自动提交。
+- 设置只在本机保存设备 UID 摘要与回退开关，不随应用规则导出。更换端口或转换器导致标识变化时，请重新选择。耳机线控不映射。系统默认输入切换后保持不变，应用可另行指定输入。
+
+**Preferred microphone**　In Controls, set Input policy to By trigger and open Preferred mic. Connect the headset and save your selection. Fn, global and app hotkeys, and the floating control select it at dictation start. The DJI button still selects its receiver. Choose Built-in microphone (default) to clear the preference.
+
+- A missing device blocks startup unless you opt into built-in fallback. Reconnection takes effect at the next start. Duplicate identifiers or a change of target during switching cancel startup.
+- Only a device UID digest and the fallback choice are saved locally, outside exported app rules. Reselect the device if a different port or adapter changes its UID. Inline buttons are not mapped. System input changes persist and apps can override them.
+
 ## Build 56
 
 **窗口检查**　无法读取窗口子控件、窗口内控件角色或输入框附近的按钮组时，MicRelay 不再根据残缺的控件列表判断可以提交。请检查原窗口是否有弹窗或录音波形，核对文字后再操作。
@@ -59,7 +85,7 @@
 | 模式 / Mode | 触发时的选择 / At dictation start |
 | --- | --- |
 | 跟随系统 / Follow system | 默认。沿用系统输入，包括耳机。 / Default. Keep the current input, including a headset. |
-| 按触发方式 / By trigger | DJI 短按用接收器。Fn、快捷键和浮窗用内置麦克风。 / DJI uses the receiver. Fn, shortcut and floating control use the built-in input. |
+| 按触发方式 / By trigger | DJI 短按用接收器。Fn、快捷键和浮窗用首选麦克风，默认内置。 / DJI uses the receiver. Fn, hotkeys and the floating control use the preferred mic (built-in by default). |
 | 优先 DJI / Prefer DJI | 优先选可识别的 DJI USB 输入。找不到时选内置麦克风。 / Use a recognized DJI USB input, otherwise use the built-in input. |
 | 仅用内置麦克风 / Built-in only | 所有触发方式均选内置麦克风。 / Select the built-in input for every trigger. |
 

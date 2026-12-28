@@ -13,6 +13,31 @@ func testQuickActions() {
         client.shortcut.stop()
         NSStatusBar.system.removeStatusItem(client.item)
     }
+    do {
+        let id = "org.example.Dictation"
+        func snapshot(_ bundle: String, pid: pid_t = 84, scoped: Bool = true) -> AppQuickRule? {
+            AppQuickRule(id: bundle, pid: pid, store: client.ruleStore, scoped: scoped, systemOnly: false)
+        }
+        let enable = snapshot(id)!
+        precondition(!enable.enabled && enable.next == .system && enable.saved == .inherit)
+        precondition(snapshot(id, pid: 85) != enable && snapshot(id, scoped: false)?.next == .disabled)
+        precondition(snapshot("com.apple.Terminal") == nil && snapshot("io.github.roanpy.MicRelay") == nil)
+        precondition(snapshot("untrusted/path") == nil && snapshot("invalid") == nil)
+        let option = client.ruleItem(enable, name: "Example")
+        precondition(option.title.contains("Example") && option.action == #selector(Controller.applyQuickRule(_:)))
+        precondition(client.ruleItem(enable, name: "Example", mute: true).title != option.title)
+        client.applyQuickRule(option) // A stale process must never change preferences.
+        precondition(client.ruleStore.entries?.isEmpty == true && !client.voice.observing)
+        try! client.ruleStore.save(enable.next, for: id)
+        let disable = snapshot(id)!
+        precondition(disable.enabled && disable.next == .disabled && disable != enable)
+        try! client.ruleStore.save(disable.next, for: id)
+        precondition(snapshot(id)!.next == .system && snapshot(id) != enable)
+        data.set([id: "future"], forKey: "appRules")
+        precondition(snapshot(id) == nil)
+        data.removeObject(forKey: "appRules")
+        print("App quick rules, stale target rejection and unknown rule protection passed")
+    }
     let ui = Preferences(owner: client, app: nil)
     // Recovery tests use an unavailable binding and cannot register a real monitor.
     let blocked = FnShortcut(readBinding: { .occupied })
@@ -752,6 +777,62 @@ private func testMicrophones(_ ui: Preferences, _ owner: Controller) {
     let dji = MicInput(id: 22, kind: .dji)
     let unrelated = MicInput(id: 33, kind: .other)
     let both = [unrelated, built, dji]
+    let identity = PreferredMic.fingerprint("unit-test-headset")!
+    let preferred = PreferredMic(identity: identity, fallback: false)
+    let fallback = PreferredMic(identity: identity, fallback: true)
+    let headset = MicInput(id: 44, kind: .other, identity: identity)
+    let other = MicInput(id: 55, kind: .other, identity: PreferredMic.fingerprint("other"))
+    let reconnected = MicInput(id: 66, kind: .other, identity: identity)
+    precondition(PreferredMic.read(owner.defaults) == nil && PreferredMic.fingerprint("") == nil)
+    PreferredMic.save(preferred, to: owner.defaults)
+    precondition(PreferredMic.read(owner.defaults) == preferred)
+    let builtInIdentity = PreferredMic.fingerprint("built-in-mic")!
+    let builtInNamed = MicInput(id: built.id, kind: .builtIn, identity: builtInIdentity)
+    let picker = PreferredMicPicker(saved: preferred, devices: [builtInNamed, other, headset]) { id in
+        id == headset.id ? "EarPods" : "Other microphone"
+    }
+    precondition(picker.selection == preferred && picker.inputs.numberOfItems == 3)
+    precondition(picker.inputs.itemTitles == [tr("内置麦克风（默认）", "Built-in microphone (default)"), "EarPods", "Other microphone"])
+    precondition(picker.inputs.itemTitles[1] != picker.inputs.itemTitles[2])
+    picker.fallback.state = .on
+    precondition(picker.selection == fallback)
+    picker.inputs.selectItem(at: 0)
+    picker.sync()
+    precondition(picker.selection == nil && !picker.fallback.isEnabled)
+    let offline = PreferredMicPicker(saved: fallback, devices: []) { _ in nil }
+    precondition(offline.selection == fallback)
+    PreferredMic.save(nil, to: owner.defaults)
+    precondition(PreferredMic.read(owner.defaults) == nil)
+    for source in [Trigger.fn, .shortcut, .panel] {
+        func choose(_ devices: [MicInput], _ pref: PreferredMic = preferred) -> MicChoice {
+            MicrophoneMode.byTrigger.resolve(source, devices: devices, preferred: pref)
+        }
+        precondition(choose(both + [other,headset]) == .select(44))
+        precondition(choose(both + [reconnected]) == .select(66))
+        precondition(choose(both + [other]) == .blocked(.offline))
+        precondition(choose(both, fallback) == .select(11))
+        precondition(choose([dji], fallback) == .blocked(.noBuiltIn))
+        precondition(choose([headset,reconnected], fallback) == .blocked(.ambiguous))
+    }
+    precondition(MicrophoneMode.byTrigger.resolve(.receiver, devices: both, preferred: preferred) == .select(22))
+    precondition(MicrophoneMode.system.resolve(.fn, devices: [headset], preferred: preferred) == .unchanged)
+    precondition(MicrophoneMode.builtIn.resolve(.fn, devices: both, preferred: preferred) == .select(11))
+    precondition(MicrophoneMode.preferDJI.resolve(.fn, devices: both, preferred: preferred) == .select(22))
+    runIsolated {
+        var list = [headset,built]
+        var current: UInt32? = 11
+        var writes: [UInt32] = []
+        var route = MicrophoneRouter(devices: { list }, current: { current },
+            select: { writes.append($0); return true }, pause: { current = 44; list = [built] })
+        let removed = await route.prepare(.byTrigger, source: .fn, original: 11, preferred: fallback, allowed: { true })
+        precondition(removed == .blocked(.changed) && writes == [44])
+        list = [reconnected,built]
+        current = 11
+        route.pause = { current = 66 }
+        let returned = await route.prepare(.byTrigger, source: .fn, original: 11, preferred: preferred, allowed: { true })
+        precondition(returned == .select(66) && writes == [44,66])
+    }
+    print("Preferred microphone selection, identity, fallback, unplug and reconnect passed")
     let usb = UInt32(kAudioDeviceTransportTypeUSB)
     precondition(MicInput.classify(transport: usb, name: "Wireless Mic Rx", maker: "SZ DJI Technology") == .dji)
     precondition(MicInput.classify(transport: usb, name: "Wireless Mic Rx", maker: "Other") == .other)
@@ -776,6 +857,7 @@ private func testMicrophones(_ ui: Preferences, _ owner: Controller) {
     for mode in MicrophoneMode.allCases {
         owner.defaults.set(mode.rawValue, forKey: MicrophoneMode.key)
         ui.refreshInputDevice()
+        precondition(ui.preferredInput.isHidden == (mode != .byTrigger))
         precondition(ui.microphone.titleOfSelectedItem == mode.title && ui.microphone.toolTip == mode.detail)
     }
     ui.microphone.selectItem(at: 0)
