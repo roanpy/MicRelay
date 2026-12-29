@@ -435,7 +435,7 @@ struct Focus: Equatable {
 enum StartupFocus {
     enum Sample<T> { case missing, candidate(T), cancel }
 
-    static func resolve<T: Equatable>(prepare: () -> Void, sample: () -> Sample<T>,
+    static func resolve<T: Equatable>(expected: T? = nil, prepare: () -> Void, sample: () -> Sample<T>,
                                       pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 60_000_000) }) async -> T? {
         guard !Task.isCancelled else { return nil }
         let deadline = ProcessInfo.processInfo.systemUptime + 0.9
@@ -448,6 +448,7 @@ enum StartupFocus {
             case .cancel: return nil
             case .missing: if first != nil { return nil }
             case .candidate(let editor):
+                if let expected, editor != expected { return nil }
                 if let first {
                     guard first == editor, !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
                     return editor
@@ -458,19 +459,7 @@ enum StartupFocus {
         return nil
     }
 
-    // A transient gap can occur after the event captured an editor but before
-    // the task runs. Accept only the original editor, twice, in the same window.
-    static func resume<T: Equatable>(_ original: T, sample: () -> Sample<T>,
-                                     pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 40_000_000) }) async -> Bool {
-        let stable: T? = await resolve(prepare: {}, sample: {
-            let value = sample()
-            if case .candidate(let current) = value, current != original { return .cancel }
-            return value
-        }, pause: pause)
-        return stable == original
-    }
-
-    static func recover(pid: pid_t, window: AXUIElement, allowed: () -> Bool) async -> Focus? {
+    static func recover(pid: pid_t, window: AXUIElement, expected: Focus? = nil, allowed: () -> Bool) async -> Focus? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         func pinned() -> Bool {
@@ -480,7 +469,8 @@ enum StartupFocus {
                 current.map { CFEqual($0, window) } == true
         }
         guard pinned() else { return nil }
-        return await resolve(prepare: {
+        return await resolve(expected: expected, prepare: {
+            guard expected == nil else { return }
             // Process-local accessibility exposure, once per attempt. A write result
             // is never evidence of focus. Only the subsequent AX observations count.
             let key = "AXEnhancedUserInterface" as CFString
@@ -497,6 +487,6 @@ enum StartupFocus {
             guard current.pid == pid, CFEqual(current.window, window),
                   current.composerTextArea, current.acceptsDictation else { return .cancel }
             return .candidate(current)
-        })
+        }, pause: { try await Task.sleep(nanoseconds: expected == nil ? 60_000_000 : 40_000_000) })
     }
 }

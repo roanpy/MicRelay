@@ -8,7 +8,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 61](https://img.shields.io/badge/0.9.9-Beta_61-13665d)
+![Beta 62](https://img.shields.io/badge/0.9.9-Beta_62-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-**New in Build 61**　If focus briefly disappears after the first Codex trigger, MicRelay waits for two consecutive observations of the original editor in the same window. Recovered sessions leave text for manual submission. A different editor, window or new input cancels recovery.
+**New in Build 62**　Initial focus and transient focus loss share the same checks. If a known editor changes, recovery stops immediately. Recovered sessions keep the draft for manual submission. Normal start, stop, auto-send and steering settings stay unchanged.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 

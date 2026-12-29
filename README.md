@@ -8,7 +8,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 61](https://img.shields.io/badge/0.9.9-Beta_61-13665d)
+![Beta 62](https://img.shields.io/badge/0.9.9-Beta_62-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@
 
 > **安装前请注意**　当前测试版采用临时签名，未经 Apple 公证。请先核对下载来源和校验值。
 
-**Build 61 的变化**　Codex 首次触发后，若原窗口短暂缺少焦点，MicRelay 会短暂等待同一输入框连续两次出现。恢复后仅启停听写，文字保留供手动发送。窗口、输入框或输入操作改变时取消。
+**Build 62 的变化**　首次定位和短暂失焦共用同一套检查。已识别的输入框若被替换，立即取消。恢复焦点后保留文字，由你手动发送。正常启停、自动发送和插队的设置不变。
 
 [安装](#install) · [第一次听写](#start) · [听写收音](#input) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
 

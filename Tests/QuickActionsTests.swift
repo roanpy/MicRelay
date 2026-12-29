@@ -683,17 +683,18 @@ private func testStartupFocus() {
     func resume(_ sequence: [Sample], expected: Bool, reads: Int) {
         let passed = runIsolated {
             var index = 0
-            let ok = await StartupFocus.resume(7, sample: {
+            let result = await StartupFocus.resolve(expected: 7, prepare: {}, sample: {
                 defer { index += 1 }
                 return index < sequence.count ? sequence[index] : .missing
             }, pause: {})
-            return ok == expected && index == reads
+            return (result == 7) == expected && index == reads
         }
         precondition(passed)
     }
     resume([.missing, .candidate(7), .candidate(7)], expected: true, reads: 3)
     resume([.candidate(8), .candidate(8)], expected: false, reads: 1)
     resume([.candidate(7), .missing], expected: false, reads: 2)
+    resume([.candidate(7), .candidate(8)], expected: false, reads: 2)
     resume([.cancel], expected: false, reads: 1)
     resume([], expected: false, reads: 13)
     print("Startup focus stability, replacement, timeout and cancellation passed")

@@ -1,6 +1,12 @@
-# MicRelay 0.9.9 Beta · Build 61
+# MicRelay 0.9.9 Beta · Build 62
 
 当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 62
+
+首次定位和短暂失焦共用同一套检查。已识别的输入框若被替换，立即取消。恢复焦点后保留文字，由你手动发送。正常启停、自动发送和插队的设置不变。
+
+Initial focus and transient focus loss share the same checks. If a known editor changes, recovery stops immediately. Recovered sessions keep the draft for manual submission. Normal start, stop, auto-send and steering settings stay unchanged.
 
 ## Build 61
 

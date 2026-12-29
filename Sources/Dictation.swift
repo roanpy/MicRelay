@@ -508,30 +508,23 @@ final class Dictation {
             reset()
             return .rejected(tr("终端中请手动听写", "Use terminal controls"))
         }
-        let startupInput = Self.input
-        let startupGeneration = generation
+        let epoch = generation
+        let baseline = Self.input
+        func allowed() -> Bool {
+            !Task.isCancelled && generation == epoch && Self.input == baseline &&
+                VoiceTarget.front?.processIdentifier == pid && AXIsProcessTrusted() && stillAllowed()
+        }
         var missingWindow: AXUIElement?
         var initialFocus = Focus.current(onMissing: { missingWindow = $0 })
         var resumed = false
         if initialFocus == nil, observed == nil, route == .codex,
            let expected, expected.pid == pid, let missingWindow, CFEqual(missingWindow, expected.window),
            expected.composerTextArea, expected.plainWindow {
-            func safeStart() -> Bool {
-                !Task.isCancelled && generation == startupGeneration && observed == nil &&
-                    Self.input == startupInput && VoiceTarget.front?.processIdentifier == pid &&
-                    AXIsProcessTrusted() && stillAllowed()
+            initialFocus = await StartupFocus.recover(pid: pid, window: missingWindow, expected: expected) {
+                allowed() && self.observed == nil
             }
-            resumed = await StartupFocus.resume(expected, sample: {
-                guard safeStart(), expected.plainWindow else { return .cancel }
-                var same = false
-                guard let live = Focus.current(onMissing: { same = CFEqual($0, expected.window) }) else {
-                    return same ? .missing : .cancel
-                }
-                guard live == expected, live.acceptsDictation else { return .cancel }
-                return .candidate(live)
-            })
-            guard safeStart() else { return interrupted }
-            if resumed { initialFocus = expected }
+            guard allowed(), observed == nil else { return interrupted }
+            resumed = initialFocus != nil
         }
         guard let focus = initialFocus, focus.pid == pid, expected == nil || expected == focus else {
             reset()
@@ -541,12 +534,6 @@ final class Dictation {
         if route.native != nil && !focus.plainWindow {
             reset()
             return .rejected(tr("请先返回对话窗口", "Return to the chat"))
-        }
-        let epoch = generation
-        let baseline = Self.input
-        func allowed() -> Bool {
-            !Task.isCancelled && generation == epoch && Self.input == baseline &&
-                VoiceTarget.front?.processIdentifier == pid && AXIsProcessTrusted() && stillAllowed()
         }
         // An explicit stop may refocus only the original editor with recording controls.
         var targetFocus = focus
