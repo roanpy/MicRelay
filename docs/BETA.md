@@ -1,6 +1,12 @@
-# MicRelay 0.9.9 Beta · Build 62
+# MicRelay 0.9.9 Beta · Build 63
 
 当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 63
+
+首次切回 Codex 时，若焦点短暂停在页面，MicRelay 会等待同一窗口中的输入框稳定。恢复后仅启停，保留文字供手动发送。新增桌面版 26.1218.102019 的 ⌘Return 插队支持，仍要求回车发送、默认排队且快捷键无冲突。
+
+When Codex briefly focuses the page, MicRelay waits for a stable editor in the same window. Recovered sessions leave text for manual sending. Desktop 26.1218.102019 now supports ⌘Return to steer with Enter to send, Queue by default and no conflicting binding.
 
 ## Build 62
 

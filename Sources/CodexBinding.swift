@@ -34,7 +34,7 @@ enum CodexBinding {
 
     // Only the verified desktop Enter/Queue combination uses Command-Return.
     // Don't infer defaults from missing fields or from extension documentation.
-    static let verifiedSteerVersions: Set<String> = ["26.1218.51550"]
+    static let verifiedSteerVersions: Set<String> = ["26.1218.51550", "26.1218.102019"]
 
     enum ReturnCheck {
         case verified, version, settings, binding, identity

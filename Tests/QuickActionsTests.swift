@@ -670,6 +670,11 @@ private func testStartupFocus() {
         precondition(passed)
     }
     run([.missing, .missing, .candidate(1), .candidate(1)], expected: 1, reads: 4)
+    run([.page(9), .missing, .candidate(1), .candidate(1)], expected: 1, reads: 4)
+    run([.page(9), .page(9)], expected: 9, reads: 2)
+    run([.page(9), .missing, .page(8)], expected: nil, reads: 3)
+    run([.page(9), .cancel], expected: nil, reads: 2)
+    run([.candidate(1), .page(9)], expected: nil, reads: 2)
     run([.candidate(1), .candidate(2)], expected: nil, reads: 2)
     run([.candidate(1), .missing, .candidate(1)], expected: nil, reads: 2)
     run([.missing, .cancel, .candidate(2)], expected: nil, reads: 2)
@@ -692,6 +697,8 @@ private func testStartupFocus() {
         precondition(passed)
     }
     resume([.missing, .candidate(7), .candidate(7)], expected: true, reads: 3)
+    resume([.page(9), .page(9), .candidate(7), .candidate(7)], expected: true, reads: 4)
+    resume([.page(9), .candidate(8)], expected: false, reads: 2)
     resume([.candidate(8), .candidate(8)], expected: false, reads: 1)
     resume([.candidate(7), .missing], expected: false, reads: 2)
     resume([.candidate(7), .candidate(8)], expected: false, reads: 2)

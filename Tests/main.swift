@@ -91,8 +91,10 @@ for id in ["com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty",
     check(Route.terminal(id))
 }
 for id in ["com.openai.codex","com.google.antigravity","com.apple.TextEdit"] { check(!Route.terminal(id)) }
-let verifiedVersion = "26.1218.51550"
+let verifiedVersion = "26.1218.102019"
 let desktopOptions = "[desktop]\ncomposerEnterBehavior = \"enter\"\nfollowUpQueueMode = \"queue\"\n"
+check(CodexBinding.supportsAlternate(version: "26.1218.51550", settings: desktopOptions))
+check(!CodexBinding.supportsAlternate(version: "26.1218.102020", settings: desktopOptions))
 // Normal Return needs explicit desktop evidence even when no override exists.
 check(CodexBinding.plainCheck(binding: { false }, settings: { fatalError() }) == .binding)
 check(CodexBinding.plainCheck(binding: { true }, settings: { nil }) == .settings)

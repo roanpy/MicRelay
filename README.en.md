@@ -8,7 +8,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 62](https://img.shields.io/badge/0.9.9-Beta_62-13665d)
+![Beta 63](https://img.shields.io/badge/0.9.9-Beta_63-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-**New in Build 62**　Initial focus and transient focus loss share the same checks. If a known editor changes, recovery stops immediately. Recovered sessions keep the draft for manual submission. Normal start, stop, auto-send and steering settings stay unchanged.
+**New in Build 63**　When Codex briefly focuses the page, MicRelay waits for a stable editor in the same window. Recovered sessions leave text for manual sending. Desktop 26.1218.102019 now supports ⌘Return to steer with Enter to send, Queue by default and no conflicting binding.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
@@ -126,7 +126,7 @@ Open **Settings → App rules → Codex → Native (default)**. Enable auto-send
 - **Missing focus.** MicRelay briefly waits for two matching editor observations in the original Codex window. A recovered start requires manual sending. If prompted to focus the editor, check that recording is inactive and click the original chat editor. Dictation never creates a new chat.
 - **[Changes during review](docs/WORKFLOWS.md#build-49).** MicRelay keeps the draft if it detects an edit during review, a change of default input or loss of the active DJI receiver. Reconnecting never resends. If the editor cannot be monitored, stopping leaves submission to you.
 - **Draft protection.** Start with an empty editor and no attachments. Repeat the same trigger at least 0.8 seconds later and within five minutes. Existing drafts, extra input, changing triggers, switching windows or opening the menu can block submission or end tracking. If you open and dismiss the menu during confirmed recording and the same editor still matches, repeat the trigger to stop without submitting. Accessibility cannot reliably identify all attachments or chat changes within one window.
-- **One action.** After stopping, MicRelay waits up to five seconds for the recording toolbar to disappear, a text length above one to stabilize for at least 450 ms, and a unique enabled action. Normal sending requires explicit Enter-to-send and a clear binding. It uses one targeted Return. Queue and native Steer use the corresponding button. If Queue is the only action and Steer is selected, one ⌘Return is allowed only with verified Codex 26.1218.51550 Enter, Queue and shortcut settings. Failed checks leave the text in place. No retries.
+- **One action.** After stopping, MicRelay waits up to five seconds for the recording toolbar to disappear, a text length above one to stabilize for at least 450 ms, and a unique enabled action. Normal sending requires explicit Enter-to-send and a clear binding. It uses one targeted Return. Queue and native Steer use the corresponding button. If Queue is the only action and Steer is selected, one ⌘Return is allowed only with verified Codex 26.1218.51550 or 26.1218.102019 Enter, Queue and shortcut settings. Failed checks leave the text in place. No retries.
 - **Feedback.** “Requested” means the action was issued. “Editor cleared” describes local state only. If a toolbar button temporarily takes focus after steering, MicRelay keeps observing the original editor without refocusing or resending. For “Check the conversation” or “Text remains”, check the chat and queue before taking further action.
 
 <p align="center"><img src="docs/previews/delivery-en.png" width="550" alt="How to distinguish a request, an empty editor and text remaining"></p>

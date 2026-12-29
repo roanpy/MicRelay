@@ -517,16 +517,26 @@ final class Dictation {
         var missingWindow: AXUIElement?
         var initialFocus = Focus.current(onMissing: { missingWindow = $0 })
         var resumed = false
-        if initialFocus == nil, observed == nil, route == .codex,
-           let expected, expected.pid == pid, let missingWindow, CFEqual(missingWindow, expected.window),
-           expected.composerTextArea, expected.plainWindow {
-            initialFocus = await StartupFocus.recover(pid: pid, window: missingWindow, expected: expected) {
+        if observed == nil, route == .codex, let expected, expected.pid == pid,
+           let window = initialFocus?.window ?? missingWindow, CFEqual(window, expected.window),
+           expected.webArea || (expected.composerTextArea && (initialFocus == nil || initialFocus?.webArea == true)),
+           expected.plainWindow {
+            // If the page already handed focus to an editor, pin that editor
+            // before yielding. Never substitute a later editor in the same page.
+            var anchor = expected
+            if let current = initialFocus, current != expected {
+                if expected.webArea {
+                    guard current.composerTextArea, current.ancestorFocused(expected) else { return interrupted }
+                    anchor = current
+                } else if !expected.ancestorFocused(current) { return interrupted }
+            }
+            initialFocus = await StartupFocus.recover(pid: pid, window: window, expected: anchor) {
                 allowed() && self.observed == nil
             }
             guard allowed(), observed == nil else { return interrupted }
             resumed = initialFocus != nil
         }
-        guard let focus = initialFocus, focus.pid == pid, expected == nil || expected == focus else {
+        guard let focus = initialFocus, focus.pid == pid, expected == nil || expected == focus || resumed else {
             reset()
             return .rejected(route == .codex ? tr("请点入 Codex 输入框", "Focus the Codex editor") :
                 tr("请先点入普通输入框", "Click an editable field first"))
@@ -627,8 +637,8 @@ final class Dictation {
             }
             let baseline = Self.input
             // A recalled page does not prove this editor was previously selected.
-            let recoveredOnRecall = resumed || recoveredFocus || (startOnly && origin != focus)
-            let reason = recoveredOnRecall ? ManualReason.recovered : focus.startReason(enabled: maySend)
+            let recovered = resumed || recoveredFocus || origin != focus
+            let reason = recovered ? ManualReason.recovered : focus.startReason(enabled: maySend)
             switch method {
             case .shortcut:
                 guard let keys = DictationKey.events(), let current = focus.dictationButton(labels: labels),

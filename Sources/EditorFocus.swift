@@ -105,6 +105,8 @@ struct Focus: Equatable {
                           editable: editable)
     }
 
+    var webArea: Bool { attr(editor, kAXRoleAttribute) as? String == "AXWebArea" }
+
     // Electron may expose a read-only transcript while recording. Only use
     // recognized Codex controls in that state, never the system key fallback.
     var composerTextArea: Bool {
@@ -164,7 +166,9 @@ struct Focus: Equatable {
         guard current.pid == pid, CFEqual(window,current.window),
               ComposerPolicy.canRecover(role: attr(current.editor,kAXRoleAttribute) as? String ?? "") else { return false }
         var node = editor
-        for _ in 0..<14 {
+        // The desktop web area can sit 24 levels above the composer.
+        let limit = current.webArea ? 32 : 14
+        for _ in 0..<limit {
             guard let parent = element(node,kAXParentAttribute) else { break }
             if CFEqual(parent,current.editor) { return true }
             if CFEqual(parent,window) { break }
@@ -298,7 +302,11 @@ struct Focus: Equatable {
     func restoreFocus(from origin: Focus, allowed: () -> Bool) async -> Bool {
         guard allowed(), requestFocus(from: origin) else { return false }
         return await ComposerPolicy.waitForFocus({
-            guard allowed(), let latest = Focus.current() else { return nil }
+            guard allowed() else { return nil }
+            var gap = false
+            guard let latest = Focus.current(onMissing: { gap = CFEqual($0, window) }) else {
+                return gap && origin.webArea && plainWindow ? false : nil
+            }
             if latest == self { return true }
             return latest == origin ? false : nil
         })
@@ -433,7 +441,7 @@ struct Focus: Equatable {
 /// control. Wait only for a stable editor in the pinned window, never for a send.
 @MainActor
 enum StartupFocus {
-    enum Sample<T> { case missing, candidate(T), cancel }
+    enum Sample<T> { case missing, page(T), candidate(T), cancel }
 
     static func resolve<T: Equatable>(expected: T? = nil, prepare: () -> Void, sample: () -> Sample<T>,
                                       pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 60_000_000) }) async -> T? {
@@ -441,12 +449,26 @@ enum StartupFocus {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.9
         prepare()
         var first: T?
+        var page: T?
+        var previousPage = false
         for index in 0...12 {
             if index > 0 { do { try await pause() } catch { return nil } }
             guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             switch sample() {
             case .cancel: return nil
-            case .missing: if first != nil { return nil }
+            case .missing:
+                if first != nil { return nil }
+                previousPage = false
+            case .page(let current):
+                // Electron may report page → no value → editor. A stable page
+                // can only enter the unique-composer search, never replace a known editor.
+                guard first == nil, page == nil || page == current else { return nil }
+                if previousPage && expected == nil {
+                    guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+                    return current
+                }
+                page = current
+                previousPage = true
             case .candidate(let editor):
                 if let expected, editor != expected { return nil }
                 if let first {
@@ -469,7 +491,9 @@ enum StartupFocus {
                 current.map { CFEqual($0, window) } == true
         }
         guard pinned() else { return nil }
-        return await resolve(expected: expected, prepare: {
+        var origin = expected?.webArea == true ? expected : nil
+        let pinnedEditor = origin == nil ? expected : nil
+        return await resolve(expected: pinnedEditor, prepare: {
             guard expected == nil else { return }
             // Process-local accessibility exposure, once per attempt. A write result
             // is never evidence of focus. Only the subsequent AX observations count.
@@ -484,8 +508,15 @@ enum StartupFocus {
             guard let current = Focus.current(onMissing: { missing = CFEqual($0, window) }) else {
                 return missing ? .missing : .cancel
             }
-            guard current.pid == pid, CFEqual(current.window, window),
-                  current.composerTextArea, current.acceptsDictation else { return .cancel }
+            guard current.pid == pid, CFEqual(current.window, window) else { return .cancel }
+            if current.webArea {
+                guard origin == nil || current == origin,
+                      pinnedEditor?.ancestorFocused(current) != false else { return .cancel }
+                origin = current
+                return .page(current)
+            }
+            guard current.composerTextArea, current.acceptsDictation,
+                  origin.map({ current.ancestorFocused($0) }) != false else { return .cancel }
             return .candidate(current)
         }, pause: { try await Task.sleep(nanoseconds: expected == nil ? 60_000_000 : 40_000_000) })
     }

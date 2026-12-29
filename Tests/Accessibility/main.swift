@@ -21,6 +21,21 @@ if CommandLine.arguments.dropFirst().first == "--fixture" {
         view.setAccessibilityIdentifier("fixture-\(i)")
         window.contentView!.addSubview(view)
     }
+    // Model the deep web area in the current desktop composer.
+    let page = NSView(frame: window.contentView!.bounds)
+    page.setAccessibilityElement(true)
+    page.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXWebArea"))
+    page.setAccessibilityIdentifier("deep-page")
+    window.contentView!.addSubview(page)
+    var level = page
+    for _ in 1..<24 {
+        let group = NSView(frame: page.bounds)
+        group.setAccessibilityElement(true)
+        group.setAccessibilityRole(.group)
+        level.addSubview(group)
+        level = group
+    }
+    level.addSubview(NSTextView(frame: page.bounds))
     // A stop-only composer with nested controls, without any Send action.
     let group = NSView(frame: NSRect(x: 150, y: 0, width: 150, height: 220))
     group.setAccessibilityElement(true)
@@ -151,11 +166,23 @@ let client = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(client, 0.2)
 var checked = Set<String>()
 let deadline = ProcessInfo.processInfo.systemUptime + 3
-while child.isRunning && checked.count < 39 && ProcessInfo.processInfo.systemUptime < deadline {
+while child.isRunning && checked.count < 40 && ProcessInfo.processInfo.systemUptime < deadline {
     Thread.sleep(forTimeInterval: 0.12)
     guard let window = (property(client, kAXWindowsAttribute) as? [AXUIElement])?.first,
           let views = property(window, kAXChildrenAttribute) as? [AXUIElement] else { continue }
     for node in views {
+        if property(node, kAXIdentifierAttribute) as? String == "deep-page" {
+            let page = Focus(pid: pid, window: window, editor: node)
+            var leaf = node
+            for _ in 0..<24 {
+                guard let next = children(leaf).first else { break }
+                leaf = next
+            }
+            let target = Focus(pid: pid, window: window, editor: leaf)
+            guard page.webArea, target.composerTextArea, target.ancestorFocused(page) else { continue }
+            checked.insert("deep-page")
+            continue
+        }
         if let row = property(node, kAXChildrenAttribute) as? [AXUIElement],
            let editor = row.first(where: {property($0,kAXIdentifierAttribute) as? String == "stop-editor"}) {
             let target = Focus(pid: pid, window: window, editor: editor)
@@ -208,4 +235,4 @@ while child.isRunning && checked.count < 39 && ProcessInfo.processInfo.systemUpt
 }
 child.waitUntilExit()
 print("Verified", checked.count, "isolated AppKit controls")
-if checked.count != 39 || child.terminationStatus != 0 { exit(1) }
+if checked.count != 40 || child.terminationStatus != 0 { exit(1) }
