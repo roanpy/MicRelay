@@ -1,6 +1,12 @@
-# MicRelay 0.9.9 Beta · Build 60
+# MicRelay 0.9.9 Beta · Build 61
 
 当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 61
+
+Codex 首次触发后，若原窗口短暂缺少焦点，MicRelay 会短暂等待同一输入框连续两次出现。恢复后仅启停听写，文字保留供手动发送。窗口、输入框或输入操作改变时取消。
+
+If focus briefly disappears after the first Codex trigger, MicRelay waits for two consecutive observations of the original editor in the same window. Recovered sessions leave text for manual submission. A different editor, window or new input cancels recovery.
 
 ## Build 60
 

@@ -25,66 +25,6 @@ final class TriggerRunner {
     }
 }
 
-/// A missing focused element at launch is different from a selected, ineligible
-/// control. Wait only for a stable editor in the pinned window, never for a send.
-@MainActor
-enum StartupFocus {
-    enum Sample<T> { case missing, candidate(T), cancel }
-
-    static func resolve<T: Equatable>(prepare: () -> Void, sample: () -> Sample<T>,
-                                      pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 60_000_000) }) async -> T? {
-        guard !Task.isCancelled else { return nil }
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.9
-        prepare()
-        var first: T?
-        for index in 0...12 {
-            if index > 0 { do { try await pause() } catch { return nil } }
-            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-            switch sample() {
-            case .cancel: return nil
-            case .missing: if first != nil { return nil }
-            case .candidate(let editor):
-                if let first {
-                    guard first == editor, !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-                    return editor
-                }
-                first = editor
-            }
-        }
-        return nil
-    }
-
-    static func recover(pid: pid_t, window: AXUIElement, allowed: () -> Bool) async -> Focus? {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.2)
-        func pinned() -> Bool {
-            guard allowed(), AXIsProcessTrusted(), Focus.isPlain(window) else { return false }
-            var current: CFTypeRef?
-            return AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &current) == .success &&
-                current.map { CFEqual($0, window) } == true
-        }
-        guard pinned() else { return nil }
-        return await resolve(prepare: {
-            // Process-local accessibility exposure, once per attempt. A write result
-            // is never evidence of focus. Only the subsequent AX observations count.
-            let key = "AXEnhancedUserInterface" as CFString
-            var value: CFTypeRef?
-            if AXUIElementCopyAttributeValue(app, key, &value) == .success, value as? Bool == false, pinned() {
-                _ = AXUIElementSetAttributeValue(app, key, kCFBooleanTrue)
-            }
-        }, sample: {
-            guard pinned() else { return .cancel }
-            var missing = false
-            guard let current = Focus.current(onMissing: { missing = CFEqual($0, window) }) else {
-                return missing ? .missing : .cancel
-            }
-            guard current.pid == pid, CFEqual(current.window, window),
-                  current.composerTextArea, current.acceptsDictation else { return .cancel }
-            return .candidate(current)
-        })
-    }
-}
-
 extension Controller {
     /// Pin app, editor and input counters before yielding the main actor.
     /// Recheck user intent and live device access on resuming focus recovery.

@@ -508,7 +508,32 @@ final class Dictation {
             reset()
             return .rejected(tr("终端中请手动听写", "Use terminal controls"))
         }
-        guard let focus = Focus.current(), focus.pid == pid, expected == nil || expected == focus else {
+        let startupInput = Self.input
+        let startupGeneration = generation
+        var missingWindow: AXUIElement?
+        var initialFocus = Focus.current(onMissing: { missingWindow = $0 })
+        var resumed = false
+        if initialFocus == nil, observed == nil, route == .codex,
+           let expected, expected.pid == pid, let missingWindow, CFEqual(missingWindow, expected.window),
+           expected.composerTextArea, expected.plainWindow {
+            func safeStart() -> Bool {
+                !Task.isCancelled && generation == startupGeneration && observed == nil &&
+                    Self.input == startupInput && VoiceTarget.front?.processIdentifier == pid &&
+                    AXIsProcessTrusted() && stillAllowed()
+            }
+            resumed = await StartupFocus.resume(expected, sample: {
+                guard safeStart(), expected.plainWindow else { return .cancel }
+                var same = false
+                guard let live = Focus.current(onMissing: { same = CFEqual($0, expected.window) }) else {
+                    return same ? .missing : .cancel
+                }
+                guard live == expected, live.acceptsDictation else { return .cancel }
+                return .candidate(live)
+            })
+            guard safeStart() else { return interrupted }
+            if resumed { initialFocus = expected }
+        }
+        guard let focus = initialFocus, focus.pid == pid, expected == nil || expected == focus else {
             reset()
             return .rejected(route == .codex ? tr("请点入 Codex 输入框", "Focus the Codex editor") :
                 tr("请先点入普通输入框", "Click an editable field first"))
@@ -557,7 +582,7 @@ final class Dictation {
             // a unique idle composer in the same window on a start-only request.
             let candidate = observed == nil ? await origin.composer(allowed: allowed) : origin
             guard allowed() else { return interrupted }
-            if (startOnly || recoveredFocus) && (observed != nil || candidate?.stopped != true) {
+            if (startOnly || recoveredFocus || resumed) && (observed != nil || candidate?.stopped != true) {
                 return .rejected(tr("请确认对话和听写状态", "Check chat and dictation"))
             }
             guard let focus = candidate, focus.composerTextArea else {
@@ -615,7 +640,7 @@ final class Dictation {
             }
             let baseline = Self.input
             // A recalled page does not prove this editor was previously selected.
-            let recoveredOnRecall = recoveredFocus || (startOnly && origin != focus)
+            let recoveredOnRecall = resumed || recoveredFocus || (startOnly && origin != focus)
             let reason = recoveredOnRecall ? ManualReason.recovered : focus.startReason(enabled: maySend)
             switch method {
             case .shortcut:
