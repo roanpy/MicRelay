@@ -16,7 +16,14 @@ fi
 ./build.sh universal
 app=.build/MicRelay.app
 bin="$app/Contents/MacOS/MicRelay"
-lipo "$bin" -verify_arch arm64 x86_64
+# Some lipo versions parse a second -verify_arch argument as a file.
+archs=$(lipo -archs "$bin")
+for arch in arm64 x86_64; do
+  if [[ " $archs " != *" $arch "* ]]; then
+    echo "Missing architecture: $arch" >&2
+    exit 1
+  fi
+done
 codesign --verify --strict --all-architectures "$app"
 if LC_ALL=C grep -aEq '/Users/|/private/var/folders/|/Volumes/' "$bin"; then
   echo "Review embedded build paths before packaging." >&2
@@ -50,6 +57,7 @@ fi
 trap '"${detach[@]}" "$work/mount"' EXIT
 test "$(readlink "$work/mount/Applications")" = /Applications
 codesign --verify --strict --all-architectures "$work/mount/MicRelay.app"
+cmp Resources/VoiceButtons.json "$work/mount/MicRelay.app/Contents/Resources/VoiceButtons.json"
 diff -qr "$stage/MicRelay.app" "$work/mount/MicRelay.app"
 cmp "$stage/INSTALL.txt" "$work/mount/INSTALL.txt"
 trap - EXIT

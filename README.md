@@ -4,11 +4,11 @@
 
 # MicRelay · Mac 听写遥控器
 
-**简体中文** · [English](README.en.md)　·　[**下载最新公开安装包（Beta 56）**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
+**简体中文** · [English](README.en.md)　·　[**下载公开安装包（Beta 56）**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[更新记录](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 63](https://img.shields.io/badge/0.9.9-Beta_63-13665d)
+![Beta 68](https://img.shields.io/badge/0.9.9-Beta_68-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@
 
 > **安装前请注意**　当前测试版采用临时签名，未经 Apple 公证。请先核对下载来源和校验值。
 
-**Build 63 的变化**　首次切回 Codex 时，若焦点短暂停在页面，MicRelay 会等待同一窗口中的输入框稳定。恢复后仅启停，保留文字供手动发送。新增桌面版 26.1218.102019 的 ⌘Return 插队支持，仍要求回车发送、默认排队且快捷键无冲突。
+**本地候选版 Build 68**　在「应用规则」中选中已启用的应用，点「固定此应用」。从别处双击 Fn、短按 DJI 或使用目标应用的快捷键，就能切回该应用。点「跟随前台」可取消固定。若切回时需要恢复焦点，本轮保留文字供手动发送。上方 Beta 56 安装包不含这个新入口。
 
 [安装](#install) · [第一次听写](#start) · [听写收音](#input) · [菜单栏与悬浮窗](#menu) · [Codex 发送与插队](#codex) · [其他应用](#apps) · [常见问题](#faq)
 
@@ -81,7 +81,7 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
 
 选择非默认模式需确认。**系统输入的变化会保留，也可能影响其他应用。** 目标应用可单独指定麦克风。接收器在线不保证发射器已连接。需要的麦克风缺失、候选不唯一或切换未确认时，不会开始听写。[设备识别与限制](docs/WORKFLOWS.md#build-50)
 
-**选用 Apple EarPods 或其他耳麦**　在「操作与设备 → 听写收音」选择「按触发方式」，点「首选麦克风…」，选中耳机并保存。开始听写时切换系统输入，结束后不会自动切回。耳机不在线时默认阻止开始；勾选「离线时改用内置麦克风」后回退到内置麦克风。重新接入后，下一次听写再选回首选设备。录音中途改变系统输入或拔掉设备，沿用已有设备变更保护，本轮不自动提交。目标应用若指定了麦克风，也要检查它的设置。设置只在本机保存设备 UID 摘要与回退开关。Build 59 不接管耳机线控。
+**选用 Apple EarPods 或其他耳麦**　在「操作与设备 → 听写收音」选择「按触发方式」，点「首选麦克风…」，选中耳机并保存。开始听写时切换系统输入，结束后不会自动切回。耳机不在线时默认阻止开始；勾选「离线时改用内置麦克风」后回退到内置麦克风。重新接入后，下一次听写再选回首选设备。录音中途改变系统输入或拔掉设备，沿用已有设备变更保护，本轮不自动提交。目标应用若指定了麦克风，也要检查它的设置。设置只在本机保存设备 UID 摘要与回退开关。MicRelay 不接管耳机线控。
 
 <a id="menu"></a>
 
@@ -135,13 +135,20 @@ shasum -a 256 -c MicRelay-0.9.9-beta-build56-universal.dmg.sha256
 
 <a id="apps"></a>
 
+## DeepSeek Harness (DSH)
+
+DSH 支持 **Mac 系统听写**，本版推荐此方式，文字由你核对后手动发送。在系统「键盘」设置中打开听写，再到 MicRelay「应用规则」选择 DeepSeek Harness →「选用系统听写」，或导入 [DSH 系统听写规则](Examples/deepseek-harness.json)。然后点入 DSH 输入框，双击 Fn 或短按 DJI 开始，再触发一次结束，观察系统听写图标是否消失。图标消失后文字仍保留时请手动发送。
+
+实验模式下拉中的「识别听写按钮」提供中英文原生按钮配置（[原生按钮规则](Examples/deepseek-harness-native.json)）。在 DSH 0.4.0-rc.2 中已能定位录音按钮，但实测原生录音未启动，单击也可能触发 macOS「按下 🌐 键时」设置的行为。原生规则不启用自动发送或插队。
+
 ## 为其他应用配置规则
 
 默认跟随前台，只响应已启用的应用。在 **应用规则 → 添加应用** 选择已安装应用，点「选用系统听写」，再到系统「键盘」启用听写。浏览器规则覆盖整个应用，不能区分网站。避开终端、密码框和敏感对话。
 
 - 普通应用优先使用「编辑」菜单中唯一可用的听写命令。没有明确停止动作时请用系统控件结束。可试用「识别听写按钮」。**所有非 Codex 应用均手动发送**，包括 Antigravity 实验性原生听写。
 - 可从[规则示例](Examples/assistants.json)导入，合并前先核对应用标识。导入不会授予发送权限，也不会覆盖快捷键、目标或常用对话。支持识别应用不代表已经完成真机适配。
-- **操作与设备** 可固定应用或锁定刚才的窗口。固定后对应按键可跨应用唤起目标。若应用刚启动，请先选对话再触发。窗口锁重启后失效，也无法区分同窗对话。在 Codex 规则中可保存本机对话链接，从菜单单独打开，确认目标后再听写。
+- 例如，固定 Codex 后，若已有唯一窗口且当前对话输入框就绪，一次触发即可切回并开始听写。刚启动或无法确定窗口时，请选好对话、点入输入框再触发。使用系统听写的应用切回后需要再触发一次。固定应用不会固定对话，也不会开启自动发送。
+- **操作与设备** 里也可以选择目标应用，或锁定刚才的窗口。窗口锁在重启后失效，不能区分同一窗口内的对话。要打开特定对话，可在 Codex 规则中保存链接，从菜单打开后核对目标。
 
 用[分组示例](Examples/groups.json)一次配置多款应用。导入前可预览，回退前请阅读[规则格式与迁移](docs/WORKFLOWS.md#build-42)。
 
@@ -165,7 +172,7 @@ MicRelay 不录音、不使用剪贴板、不保存对话。默认只在你请�
 
 优先支持 DJI USB `2ca3:4011`，`2ca3:4008` 为实验选项。接管选定的消费控制接口可能影响其他媒体键，关闭 DJI 或退出可释放。蓝牙直连、通用耳机按键和实体 Intel Mac 尚未验证。
 
-**Build 59 验证范围**　Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个模拟流程。首选麦克风选择、同名设备区分、离线阻止、内置麦克风回退、拔插与重连模拟通过。真实 EarPods 切换、实体按键、真实发送和 Intel 实机仍待验证。[查看完整记录](docs/COMPATIBILITY.md#build-59)
+**Build 68 验证范围**　已通过策略、双语界面、隔离控件和模拟流程检查。实体按键、跨应用切回和真实发送仍待实测。[验证结果与复跑命令](docs/COMPATIBILITY.md#build-68) · [实机验收步骤](docs/WORKFLOWS.md#build-68)
 
 Build 50 在 Apple Silicon Mac 上实测了双击 Fn 和 DJI Mic Mini 2 短按。两者均完成默认输入切换、听写启停、Codex 普通发送和忙时插队。Rosetta 跨进程测试仍有间歇性焦点丢失。详见[版本说明](RELEASE.md)、[验证范围](docs/COMPATIBILITY.md#build-50)、[工作流](docs/WORKFLOWS.md)和[隐私边界](SECURITY.md)。
 

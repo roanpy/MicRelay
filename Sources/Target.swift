@@ -47,7 +47,7 @@ final class TargetRouter {
     }
     // Activation is asynchronous. Require two observations of the same editor.
     // No activation attempt may turn into a stop or send request.
-    func recall(_ target: NSRunningApplication, lock: WindowLock?, completion: @escaping (Focus?) -> Void) {
+    func recall(_ target: NSRunningApplication, lock: WindowLock?, completion: @escaping (Focus.Snapshot?) -> Void) {
         cancel()
         let initial = Dictation.input
         let start = ProcessInfo.processInfo.systemUptime
@@ -58,13 +58,15 @@ final class TargetRouter {
         timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self, self.timer === timer else { timer.invalidate(); return }
-                @MainActor func finish(_ focus: Focus?) { self.cancel(); completion(focus) }
+                @MainActor func finish(_ sample: Focus.Snapshot?) { self.cancel(); completion(sample) }
                 let front = NSWorkspace.shared.frontmostApplication
                 guard AXIsProcessTrusted(), !target.isTerminated, initial == Dictation.input,
                       ProcessInfo.processInfo.systemUptime - start < 2.5,
                       front == original || front == target else { finish(nil); return }
-                guard front == target, target.isActive else { return }
-                if let lock, !lock.matches(Focus.current()) {
+                guard front == target else { candidate = nil; return }
+                let sample = Focus.snapshot()
+                let current = sample?.focus
+                if let lock, !lock.matches(current) {
                     candidate = nil
                     if !raised {
                         raised = true
@@ -72,19 +74,25 @@ final class TargetRouter {
                     }
                     return
                 }
-                guard let focus = Focus.current(), focus.pid == target.processIdentifier,
-                      focus.plainWindow, lock?.matches(focus) != false else { candidate = nil; return }
-                if lock == nil && !Self.uniqueWindow(focus) { finish(nil); return }
-                if candidate == focus {
-                    guard initial == Dictation.input, ProcessInfo.processInfo.systemUptime - start < 2.5
-                    else { finish(nil); return }
-                    finish(focus)
-                } else { candidate = focus }
+                guard let sample, sample.pid == target.processIdentifier,
+                      Focus.isPlain(sample.window) else { candidate = nil; return }
+                if lock == nil && !Self.uniqueWindow(sample) { finish(nil); return }
+                // Only a cold Codex window can enter startup recovery. Never
+                // use a later missing value to substitute a previously seen editor.
+                if let current {
+                    if candidate != current { candidate = current; return }
+                } else {
+                    guard target.bundleIdentifier == NativeApp.codex.rawValue, lock == nil else { return }
+                    guard candidate == nil else { finish(nil); return }
+                }
+                guard initial == Dictation.input, ProcessInfo.processInfo.systemUptime - start < 2.5
+                else { finish(nil); return }
+                finish(sample)
             }
         }
-        if !target.isActive && !target.activate(options: []) { cancel(); completion(nil) }
+        if original != target && !target.activate(options: []) { cancel(); completion(nil) }
     }
-    static func uniqueWindow(_ focus: Focus) -> Bool {
+    static func uniqueWindow(_ focus: Focus.Snapshot) -> Bool {
         var value: CFTypeRef?
         let app = AXUIElementCreateApplication(focus.pid)
         AXUIElementSetMessagingTimeout(app, 0.2)

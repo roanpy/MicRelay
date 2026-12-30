@@ -42,7 +42,8 @@ struct AppSuggestion: Equatable {
         self.category = category
     }
 
-    static let all: [Self] = [
+    static let all: [Self] = VoiceButtons.profiles.map { Self($0.key, $0.value.name, .assistant) }
+        .sorted { $0.id < $1.id } + [
         .init("com.openai.chat", "ChatGPT", .assistant),
         .init("com.google.GeminiMacOS", "Gemini", .assistant),
         .init("com.microsoft.copilot-mac", "Copilot", .assistant),

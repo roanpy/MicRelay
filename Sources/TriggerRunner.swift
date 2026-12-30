@@ -29,7 +29,7 @@ extension Controller {
     /// Pin app, editor and input counters before yielding the main actor.
     /// Recheck user intent and live device access on resuming focus recovery.
     func beginTrigger(_ source: Trigger, app: NSRunningApplication, recalled: Bool,
-                      expected: Focus?, profile: AppProfile, completion: @escaping @MainActor (TriggerResult) -> Void) {
+                      sample: Focus.Snapshot?, profile: AppProfile, completion: @escaping @MainActor (TriggerResult) -> Void) {
         let pid = app.processIdentifier
         let id = app.bundleIdentifier
         let initial = Dictation.input
@@ -40,12 +40,9 @@ extension Controller {
         let invalid = TriggerResult.rejected(tr("目标或输入已变，操作已取消", "Target or input changed · Canceled"))
         let missing = TriggerResult.rejected(profile.route == .codex ?
             tr("请点入 Codex 输入框", "Focus the Codex editor") : tr("请先点入普通输入框", "Click an editable field first"))
-        var window: AXUIElement?
-        let initialEditor = expected ?? Focus.current(onMissing: { window = $0 })
-        let coldWindow = window
-        let cold = initialEditor == nil
-        if cold && (coldWindow == nil || id != NativeApp.codex.rawValue || profile.route != .codex ||
-                    recalled || needsLock || voice.observing) {
+        guard let sample = sample ?? Focus.snapshot(), sample.pid == pid else { completion(missing); return }
+        let cold = sample.editor == nil
+        if cold && (id != NativeApp.codex.rawValue || profile.route != .codex || needsLock || voice.observing) {
             completion(missing)
             return
         }
@@ -55,19 +52,22 @@ extension Controller {
                 guard !Task.isCancelled, self.active, !self.suspended, !self.testing, !self.settingsBusy, !self.menuOpen,
                       ProcessInfo.processInfo.systemUptime - started < 1.5,
                       !app.isTerminated, NSWorkspace.shared.frontmostApplication == app,
-                      self.fixedID == nil || self.fixedID == id,
-                      self.rule(for: id) == profile.rule, self.route(for: id) == profile.route,
-                      !autoSend || (!self.trial && self.profile(for: id).submission?.enabled == true)
-                else { return false }
+                      self.fixedID == nil || self.fixedID == id else { return false }
+                let current = self.profile(for: id)
+                guard current.rule == profile.rule, current.route == profile.route,
+                      !autoSend || (!self.trial && current.submission?.enabled == true) else { return false }
                 return source != .receiver || (self.enabled && self.listening && self.receiver.originalDeviceConnected && USBReceiver.hasPermission)
             }
             guard Dictation.input == initial, allowed() else { return invalid }
             let editor: Focus
-            if let initialEditor { editor = initialEditor }
-            else if let coldWindow, let recovered = await StartupFocus.recover(pid: pid, window: coldWindow, allowed: {
-                allowed() && !self.needsLock && !self.voice.observing && Dictation.input == initial
-            }) { editor = recovered }
-            else { return missing }
+            if let focused = sample.focus { editor = focused }
+            else {
+                guard let recovered = await StartupFocus.recover(pid: pid, window: sample.window, allowed: {
+                    allowed() && !self.needsLock && !self.voice.observing && Dictation.input == initial
+                }) else { return missing }
+                guard !recalled || TargetRouter.uniqueWindow(sample) else { return invalid }
+                editor = recovered
+            }
             guard editor.pid == pid, Dictation.input == initial else { return invalid }
             // Stop paths do not prepare input, even when the physical trigger changed.
             let prepare: (() async -> String?)?

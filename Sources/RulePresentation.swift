@@ -33,12 +33,12 @@ struct RulePresentation {
                 ? tr("请在「常用」中重新设置全局快捷键。", "Set the global shortcut again in General.")
                 : tr("专属快捷键无效，请重新录入或恢复全局。", "Invalid app shortcut. Record it again or use the global setting.")
         } else if otherTarget {
-            hint = tr("已固定其他应用。要使用此规则，请在「操作与设备」切换目标。", "Another app is pinned. Change the target in Controls to use this rule.")
+            hint = tr("已固定其他应用。更改规则不会切换目标。", "Another app is pinned. Editing rules keeps that target.")
         } else if disabled {
             hint = fixed ? tr("固定目标已停用。请选择听写方式，或切回跟随前台。", "Pinned app is off. Choose a dictation mode or follow the active app.")
                          : tr("选择听写方式即可启用此应用。", "Choose a dictation mode to enable this app.")
         } else {
-            let scope = fixed ? tr("固定目标", "Pinned") : tr("前台生效", "When active")
+            let scope = fixed ? tr("固定目标 · 触发时切回", "Pinned · Switch back") : tr("前台生效", "When active")
             var parts = [scope]
             if selection.key != nil {
                 parts.append(selection.source == .app ? tr("专属快捷键", "App shortcut") : tr("全局快捷键", "Global shortcut"))

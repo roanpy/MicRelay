@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
+cp Resources/VoiceButtons.json .build/
 target="$(uname -m)-apple-macosx14.0"
 mkdir -p .build/MicRelay.iconset
 swiftc -target "$target" Tools/Icon/main.swift -o .build/icon
@@ -32,6 +33,7 @@ iconutil -c icns .build/MicRelay.iconset -o "$app/Contents/Resources/MicRelay.ic
 cp .build/MicRelay.iconset/icon_128x128.png "$app/Contents/Resources/MintMic.png"
 cp Info.plist "$app/Contents/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
+cp Resources/VoiceButtons.json "$app/Contents/Resources/"
 cp ThirdParty/MicFlow-LICENSE LICENSE "$app/Contents/Resources/"
 codesign --force --sign "${SIGNING_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"

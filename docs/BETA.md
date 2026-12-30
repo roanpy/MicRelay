@@ -1,6 +1,36 @@
-# MicRelay 0.9.9 Beta · Build 63
+# MicRelay 0.9.9 Beta · Build 68
 
 当前开发线回到测试阶段，保留已有 GitHub 1.x 发布记录、校验文件和标签。0.9.x 是测试版编号，不是对 1.3.1 的自动升级。已安装用户无需降级。Build 号继续递增，后续公开版本不得重复使用已有标签。再次发布正式版时，版本号应高于既有公开版。
+
+## Build 68
+
+在 Build 64–67 的基础上，默认推荐 DSH 使用 Mac 系统听写（手动发送），原生按钮规则改为实验选项。DSH 0.4.0-rc.2 已能定位原生录音按钮，但实测点击后未启动录音，完整 Fn/DJI 启停仍待验证。Codex 规则不受影响。
+
+Builds on Builds 64–67 by recommending macOS Dictation for DSH (manual send) and keeping native-button rules experimental. MicRelay can locate the recording button on DSH 0.4.0-rc.2, but clicking it did not start native recording. Full Fn/DJI start-stop checks remain pending. Codex rules are unaffected.
+
+## Build 67
+
+新增 DeepSeek Harness 中英文原生录音按钮配置。按应用启用，停止后由 DSH 转写，手动发送。未启用自动提交或插队。原有固定目标与 Codex 规则保持不变。
+
+DeepSeek Harness can opt into native recording and transcription with Chinese or English controls. Review and send manually. Auto-send and steering remain disabled for DSH. Existing pins and Codex rules are unchanged.
+
+## Build 66
+
+固定 Codex 后切回应用时，如果系统暂时没有返回焦点，MicRelay 会在同一个窗口内短暂等待。仅在未锁定窗口、只有一个普通窗口且能确认输入框时继续。这次听写停止后保留文字，请手动发送。
+
+When switching back to pinned Codex, MicRelay briefly waits in the same window if macOS reports missing focus. Recovery requires a single standard window, no window lock and a confirmed editor. Dictation recovered this way leaves the text for manual sending.
+
+## Build 65
+
+在「应用规则」选择已启用的应用，点「固定此应用」。在其他应用中双击 Fn、短按 DJI 或使用目标的快捷键，MicRelay 会先切回固定应用。点「跟随前台」即可取消固定，保留原有规则。例如，固定 Codex 后，若已有唯一窗口且当前对话输入框就绪，一次触发即可切回并开始听写。刚启动或无法确定窗口时，请选好对话、点入输入框再触发。使用系统听写的应用切回后需要再触发一次。固定应用不会固定对话，也不会开启自动发送。
+
+In App rules, select an enabled app and click **Pin this app**. Double Fn, a short DJI press or the pinned app’s shortcut brings it forward from another app. Click **Follow active** to unpin it and keep its rules. With Codex pinned, one trigger can bring it forward and start dictation when a single window and its chat editor are ready. After launch or if the window is ambiguous, select the chat, focus the editor and trigger again. Apps using macOS Dictation need another trigger after switching. Pinning an app does not pin a chat or enable auto-send.
+
+## Build 64
+
+Codex 首次定位时，焦点在网页上就只查这一页。找不到输入框或同时找到多个时，请点入目标输入框。恢复焦点或检测到草稿时，停止后会短暂提示手动发送。具体原因可在「最近操作」查看。
+
+When a Codex web view has focus, MicRelay looks for an editor only on that page. If it finds none or several, click the intended editor. After focus recovery or draft protection, a brief reminder asks you to send manually. Recent Activity shows why.
 
 ## Build 63
 

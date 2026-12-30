@@ -1,0 +1,6 @@
+{
+  "format": "MicRelay/1",
+  "rules": {
+    "com.deepseek.dsh": "system"
+  }
+}

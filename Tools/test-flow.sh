@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+cp Resources/VoiceButtons.json .build/
 arch="${1:-$(uname -m)}"
 case "$arch" in arm64|x86_64) ;; *) exit 2 ;; esac
 flags=("-D" "FLOW_TEST")

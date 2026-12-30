@@ -56,6 +56,23 @@ struct NativeApp: Equatable {
     }
 }
 
+// Bundled labels only. Imported rules select a mode, never arbitrary AX actions.
+struct VoiceButtons: Decodable {
+    let name: String
+    let start, stop: Set<String>
+
+    static let profiles: [String: Self] = {
+        guard let url = Bundle.main.url(forResource: "VoiceButtons", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let entries = try? JSONDecoder().decode([String: VoiceButtons].self, from: data) else { return [:] }
+        return entries.filter { id, entry in
+            NativeApp.buttons(for: id) != nil && !entry.name.isEmpty &&
+                !entry.start.isEmpty && !entry.stop.isEmpty && entry.start.isDisjoint(with: entry.stop) &&
+                entry.start.union(entry.stop).allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+    }()
+}
+
 enum VoiceControl: Equatable {
     case start, stop
     private static let starts: Set<String> = ["Start dictation", "Start voice input", "Start voice dictation",
@@ -69,7 +86,12 @@ enum VoiceControl: Equatable {
         let action: VoiceControl
         let shortcut: Bool
     }
-    static func match(_ label: String, help: String = "") -> Match? {
+    static func match(_ label: String, help: String = "", profile: VoiceButtons? = nil) -> Match? {
+        if let profile {
+            if profile.start.contains(label) { return Match(action: .start, shortcut: false) }
+            if profile.stop.contains(label) { return Match(action: .stop, shortcut: false) }
+            return nil
+        }
         let shortcuts = ["Ctrl+M", "Control+M", "⌃M"]
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "Ctrl + M", with: "Ctrl+M")

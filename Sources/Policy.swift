@@ -63,7 +63,7 @@ enum ComposerAction: Equatable {
     static func unique(_ labels: [String]) -> Self? {
         let actions = labels.compactMap(Self.init)
         guard actions.count == 1, !labels.contains(where: ComposerPolicy.attachmentControl),
-              labels.filter({ ["听写","Dictate","聽寫"].contains($0) }).count == 1,
+              labels.filter(ComposerPolicy.dictateLabels.contains).count == 1,
               !labels.contains(where: { ["提交","Submit","取消听写","Cancel dictation","取消聽寫"].contains($0)
                   || ComposerPolicy.stopLabels.contains($0) || Submit.labels.contains($0) }) else { return nil }
         return actions[0]
@@ -106,6 +106,7 @@ enum ManualReason: Equatable {
 
 enum ComposerPolicy {
     // A recognizable stop control is enough to stop, never enough to send.
+    static let dictateLabels: Set<String> = ["听写", "Dictate", "聽寫"]
     static let stopLabels: Set<String> = ["Stop dictation", "停止听写", "停止聽寫"]
     static func recording(strict: Bool, stop: Bool, start: Bool, armed: Bool) -> PanelState? {
         guard !start, strict || stop else { return nil }
@@ -133,7 +134,7 @@ enum ComposerPolicy {
         if controls.contains(where: attachmentControl) { return .attachment }
         // Idle Codex may expose Dictate alone, a voice shortcut or a
         // disabled Send. A translated voice shortcut is not evidence of text.
-        guard controls.filter({ ["听写","Dictate","聽寫"].contains($0) }).count == 1,
+        guard controls.filter(ComposerPolicy.dictateLabels.contains).count == 1,
               !controls.contains(where: { ComposerAction($0) != nil || Submit.labels.contains($0)
                   || stopLabels.contains($0) || ["提交","Submit","取消听写","Cancel dictation","取消聽寫"].contains($0) })
         else { return .controls }

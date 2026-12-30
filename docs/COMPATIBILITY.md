@@ -1,16 +1,79 @@
 # MicRelay · 兼容性与验收 / Compatibility and verification
 
+## Build 68
+
+Apple Silicon · 打包时通过 3,875 项策略检查、双语界面、41 个隔离控件和 81 个模拟流程。提交前在外部应用高负载下复跑，个别非激活测试窗口出现间歇失焦，每次受影响项不同；流程源码与打包通过时一致。Intel 逻辑/界面与 41 个隔离控件检查通过。
+
+Apple Silicon · Packaging passed 3,875 policy checks, bilingual UI, 41 isolated controls and all 81 synthetic flows. Pre-push reruns during external app load showed intermittent focus misses in nonactivating test windows with different cases affected each run. Flow code matched the passing package run. Intel logic/UI and 41 isolated controls passed.
+
+**DSH 实机记录（0.4.0-rc.2）**
+
+- 原生按钮模式：辅助功能可定位「开始录音」，但点击返回成功后 DSH 未进入录音状态。手动点击 DSH 自带麦克风同样无反应。系统「麦克风」权限已开启。完整 Fn/DJI 原生启停**未通过**。
+- 系统听写模式：`Edit → 开始听写…` 可用，用户确认 DSH 能调用 Mac 系统听写。Fn 和 DJI 的完整启停收尾**未完整实测**。所有非 Codex 应用均手动发送。
+- 个人 DSH 规则由用户本机设置保存，仓库示例推荐 `system`，提交不会改写运行中应用的用户规则。
+
+## Build 67
+
+Apple Silicon · 3,875 项策略检查、双语界面、41 个隔离控件和最终 81 个模拟流程通过。首次并行测试中设备移除场景未取得测试窗口，完整复跑通过。中英文 DSH 模拟分别使用 DJI 和 Fn，验证停止后异步转写，发送和插话均为零。通用 DMG 已检查双架构、临时签名、挂载内容、按钮配置和 SHA-256。
+
+Apple Silicon · 3,875 checks, both UI languages, 41 isolated controls and all 81 final synthetic flows passed. The first concurrent run missed the test window in the device-removal case. A complete rerun passed. Chinese and English DSH fixtures simulated DJI and Fn respectively, with delayed transcription and no submission or steering. The universal DMG passed architecture, ad hoc signature, mounted content, button profile and SHA-256 checks.
+
+DeepSeek Harness 0.4.0-rc.2 · 已静态核对 macOS 客户端内置语音插件的中英文录音按钮与提交逻辑。任务忙时，回车按应用偏好排队或插话，组合键可能执行相反动作。若输入框为空且有排队消息，组合键可能插话发送全部队列。MicRelay 不代发。真实插件、麦克风、Fn 和 DJI 联动仍待验收。
+
+DeepSeek Harness 0.4.0-rc.2 · Static inspection of the installed macOS client confirmed the Chinese and English recording labels. Busy Enter behavior depends on app preferences. The alternate action can steer the entire queue when the editor is empty. MicRelay leaves submission to the user. Live plugin, microphone, Fn and DJI behavior still needs verification.
+
+[VoiceButtons.json](../Resources/VoiceButtons.json) 随应用打包，仅按精确应用标识匹配输入框附近的启停按钮。新应用可加同类配置及测试后重新打包。用户导入的 `buttons` 规则不能指定任意操作或授予提交权限。
+
+Bundled button profiles are scoped to exact bundle IDs and controls near the focused editor. Add a profile and tests, then rebuild. Imported `buttons` rules cannot define arbitrary actions or grant submission privileges.
+
+## Build 66
+
+Apple Silicon 本地候选版通过 3,854 项策略检查、中英文界面测试、41 个隔离控件和 79 个跨进程模拟场景。另用临时测试程序模拟前台应用身份，在单窗口和多窗口中分别检查焦点暂缺、就绪、新输入打断和后续失焦，共 8 项通过。通用安装包已核对双架构、临时签名及 SHA-256。本轮没有运行 Rosetta 或实机按键测试。
+
+The local candidate passed 3,854 policy checks, bilingual UI tests, 41 isolated controls and 79 synthetic flows on Apple Silicon. A separate temporary harness simulated the foreground app and checked missing focus, a ready editor, interruption and subsequent focus loss with one and multiple windows. All eight checks passed. Both architectures, the ad hoc signature and SHA-256 were verified. Rosetta and live hardware tests remain pending for this build.
+
+[复跑命令 / Rerun commands](#build-65) · [实机验收 / Hardware checks](WORKFLOWS.md#build-66)
+
+## Build 65
+
+**本地候选版 / Local candidate** · [实机验收步骤 / Hardware checks](WORKFLOWS.md#build-65)
+
+| 检查项 / Check | Apple Silicon · arm64 | Rosetta · x86_64 |
+| --- | --- | --- |
+| 策略 / Policy | 3,854 / 3,854 | 3,854 / 3,854 |
+| 界面 / UI | 中文、English ✓ | 中文、English ✓ |
+| 隔离控件 / Isolated AppKit controls | 41 / 41 | 41 / 41 |
+| 跨进程模拟 / Synthetic flows | 79 / 79 | 79 / 79 |
+
+模拟覆盖首次焦点恢复、同一窗口多页面、草稿保留、提交前撤销和插队条件。固定应用与取消固定通过设置页测试。跨应用切换另做过 7 个模拟检查，使用替代对象，未操作真实应用。实际切回、Fn 与 DJI 按键、收音切换、消息送达及实体 Intel Mac 仍待验证。
+
+The simulations cover initial focus recovery, multiple pages in one window, draft protection, cancellation before submission and steering conditions. UI tests cover pinning and unpinning. Seven separate mock checks exercised app switching. Live switching, physical Fn and DJI triggers, microphone changes, message delivery and Intel hardware remain unverified.
+
+**复跑 / Rerun**　以下命令用于 Build 65 或 66 源码目录。跨进程测试需要已解锁的 Mac 和运行测试的终端具有辅助功能权限。第二组需安装 Rosetta。命令不包含上述临时模拟检查。
+
+Run in the Build 65 or 66 source directory on an unlocked Mac. Cross-process tests require Accessibility for the terminal. The second group requires Rosetta. These commands exclude the separate mock checks.
+
+```sh
+./build.sh test
+./Tools/test-accessibility.sh arm64
+./Tools/test-flow.sh arm64 synthetic
+
+./build.sh test-intel
+./Tools/test-accessibility.sh x86_64
+./Tools/test-flow.sh x86_64 synthetic
+```
+
 <a id="build-58"></a>
 
 ## Build 59
 
-Build 59 为当前 main 分支与本地安装包；GitHub Release 最新公开未公证安装包仍为 Beta 56。Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟场景；通用 DMG 通过 arm64/x86_64 架构与签名校验。
+Apple Silicon 上通过 3,852 项策略检查、中英文界面测试、39 个隔离控件和 76 个跨进程模拟场景；通用 DMG 通过 arm64/x86_64 架构与签名校验。
 
 - **悬浮窗**　隔离测试覆盖前台规则选项、过期目标和未知规则拒绝、前台暂缺、应用自身、窗口锁失效、未配置、停用和受限状态、左右吸附、录音中止收缩。真实鼠标交互和动画观感待体验。
 - **已验证（模拟）**：首选麦克风按 UID 摘要匹配；同名设备可区分，重复标识阻止启动；Fn、快捷键和悬浮按钮与 DJI 按键分流；首选设备离线时阻止启动或回退内置麦克风；拔插与重连；旧配置未设置首选时沿用内置麦克风。首选列表不重复显示内置麦克风。
 - **未验证（实机）**：EarPods 未连接，真实在线识别与切换、耳机拔插、录音中途拔掉耳机和重启后的真实设备切换未实测。耳机线控按键未映射，实体 Intel Mac 未验证。
 
-Build 59 is on the main branch and in the local installer; GitHub Release latest public beta remains Beta 56. On Apple Silicon, 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 synthetic flows passed. The universal DMG passed arm64/x86_64 architecture and signature verification.
+On Apple Silicon, 3,852 policy checks, bilingual UI tests, 39 isolated controls and 76 synthetic flows passed. The universal DMG passed arm64/x86_64 architecture and signature verification.
 
 - **Floating control**　Isolated checks cover rule choices, rejecting stale targets and unknown rules, missing foreground, self, invalid lock, unconfigured, disabled and restricted states, both edges and cancellation during recording. Live pointer interaction and animation quality remain unverified.
 - **Verified in simulation**: UID-digest matching, duplicate names and identities, separation between Fn/hotkey/floating triggers and the DJI button, offline blocking or built-in fallback, unplug and reconnect, and legacy defaults without a preference using the built-in mic. The picker does not duplicate the built-in microphone.

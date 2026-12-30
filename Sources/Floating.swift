@@ -722,6 +722,7 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         }
         if let phase {
             heading.stringValue = phase.title
+            if phase == .manual { heading.toolTip = status }
             hint.stringValue = phase.detail
             action.icon = phase.symbol
             action.hint = phase == .stopping || phase == .checking

@@ -625,10 +625,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func finishFeedback(_ result: TriggerResult) {
-        stopPhase = result.phase
-        transient = result.accepted ? .requested : .check
+        stopPhase = result.noticePhase
+        let brief = result.accepted || stopPhase == .manual
+        transient = brief ? .requested : .check
         show(result.message)
-        guard result.accepted else { return }
+        guard brief else { return }
         feedback = Timer.scheduledTimer(withTimeInterval: 2.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 if self?.transient == .requested { self?.reset() }
@@ -817,9 +818,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.rejectTarget(tr("未能打开目标应用", "Cannot open target"))
             }
         case .current, .activate:
-            if decision == .current && (lock == nil || lock?.matches(Focus.current()) == true) {
-                perform(source, app: app, recalled: false, focus: nil)
-                return
+            if decision == .current {
+                let sample = lock == nil ? nil : Focus.snapshot()
+                if lock?.matches(sample?.focus) != false {
+                    perform(source, app: app, recalled: false, sample: sample)
+                    return
+                }
             }
             guard !voice.observing, let target = lock?.app ?? candidates.first else {
                 rejectTarget(tr("请检查原窗口", "Check original window"))
@@ -827,26 +831,25 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             transient = .requested
             show(tr("正在切换到目标应用", "Switching apps"))
-            router.recall(target, lock: lock) { [weak self] focus in
+            router.recall(target, lock: lock) { [weak self] sample in
                 guard let self, self.active, !self.suspended, !self.testing, !self.menuOpen, !self.settingsBusy,
                       self.fixedID == id, !self.voice.observing else { return }
-                guard let focus, self.route(for: id).native != nil,
+                guard let sample, self.route(for: id).native != nil,
                       source != .receiver || (self.listening && USBReceiver.hasPermission && self.receiver.connected) else {
                     self.rejectTarget(tr("选择输入框后再按", "Focus editor, try again"))
                     return
                 }
-                self.perform(source, app: target, recalled: true, focus: focus)
+                self.perform(source, app: target, recalled: true, sample: sample)
             }
         }
     }
 
-    private func perform(_ source: Trigger, app: NSRunningApplication, recalled: Bool, focus: Focus?) {
+    private func perform(_ source: Trigger, app: NSRunningApplication, recalled: Bool, sample: Focus.Snapshot?) {
         let profile = profile(for: app.bundleIdentifier)
         let route = profile.route
-        let expected = focus ?? (needsLock ? Focus.current() : nil)
         guard route != .disabled, NSWorkspace.shared.frontmostApplication == app,
               fixedID == nil || fixedID == app.bundleIdentifier,
-              !needsLock || windowLock?.matches(expected) == true else {
+              !needsLock || windowLock?.matches(sample?.focus) == true else {
             rejectTarget(tr("目标已变，请重试", "Target changed"))
             return
         }
@@ -857,7 +860,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startInputWatch() // Idempotent. Retry a failed Core Audio registration on a new start only.
             sessionInput = InputDevice.currentID
         }
-        beginTrigger(source, app: app, recalled: recalled, expected: expected, profile: profile) { [weak self] result in
+        beginTrigger(source, app: app, recalled: recalled, sample: sample, profile: profile) { [weak self] result in
             self?.completeTrigger(result, source: source)
         }
     }

@@ -11,6 +11,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
     unowned let owner: Controller
     let application = NSPopUpButton()
     let checkButton = NSButton()
+    let appTarget = NSButton()
     let nextStep = NSButton()
     private var displayedStep: SetupStep?
     let manualCard = ManualRuleCard()
@@ -116,6 +117,13 @@ final class Preferences: NSPanel, NSWindowDelegate {
         checkButton.frame = Grid.headerAction
         checkButton.toolTip = tr("只检查所选应用的配置，不启动听写。", "Check the selected app without starting dictation.")
         root.addSubview(checkButton)
+        appTarget.bezelStyle = .rounded
+        appTarget.imagePosition = .imageLeading
+        appTarget.imageHugsTitle = true
+        appTarget.target = self
+        appTarget.action = #selector(toggleAppTarget)
+        appTarget.frame = Grid.headerAction.offsetBy(dx: -Grid.headerAction.width - 8, dy: 0)
+        root.addSubview(appTarget)
         nextStep.bezelStyle = .rounded
         nextStep.frame = checkButton.frame
         nextStep.target = self
@@ -527,6 +535,7 @@ final class Preferences: NSPanel, NSWindowDelegate {
         footer.toolTip = nil
         footer.isHidden = page == .apps || page == .access
         checkButton.isHidden = page != .apps
+        appTarget.isHidden = page != .apps
         importButton.isHidden = page != .apps
         exportButton.isHidden = page != .apps
         overview.isHidden = page != .general
@@ -669,6 +678,13 @@ final class Preferences: NSPanel, NSWindowDelegate {
             refreshRuleActions()
             return
         }
+    }
+
+    @objc func toggleAppTarget() {
+        guard sidebar.selection == .apps, !recordingKey, let id = appID else { return }
+        if owner.needsLock { show(.actions); return }
+        owner.chooseTarget(owner.fixedID == id ? nil : id)
+        refresh()
     }
 
     @objc func changeTarget() {
@@ -924,6 +940,16 @@ final class Preferences: NSPanel, NSWindowDelegate {
         let info = RulePresentation(selection: selection, profile: profile, id: id,
             fixedID: owner.fixedID, trial: owner.trial,
             rulesReadable: owner.ruleStore.entries != nil)
+        let fixed = owner.fixedID == id
+        let locked = owner.needsLock
+        appTarget.title = locked ? tr("管理窗口锁定", "Window lock…")
+            : fixed ? tr("跟随前台", "Follow active") : tr("固定此应用", "Pin this app")
+        appTarget.image = NSImage(systemSymbolName: locked ? "lock" : fixed ? "pin.slash" : "pin", accessibilityDescription: nil)
+        appTarget.isEnabled = !recordingKey && (locked || fixed || profile.route != .disabled)
+        appTarget.toolTip = locked ? tr("在「操作与设备」管理锁定的窗口。", "Manage the locked window in Controls.")
+            : fixed ? tr("恢复跟随前台，不改动应用规则。", "Follow the active app and keep this rule.")
+            : profile.route == .disabled ? tr("请先选择听写方式。", "Choose a dictation mode first.")
+            : tr("从其他应用触发时先切回此应用。只固定应用，不指定对话。", "Switch back to this app when triggered elsewhere. Does not pin a chat.")
         restoreKey.isHidden = selection.source != .app || recordingKey
         appRecord.isEnabled = record.isEnabled && selection.source != .unreadable &&
             (profile.route != .disabled || selection.source == .app)

@@ -1,6 +1,19 @@
 import Foundation
 var count = 0
 var reads = 0
+let harnessID = "com.deepseek.dsh"
+let harnessLabels = VoiceButtons.profiles[harnessID]!
+let harnessFile = try RuleFile(data: Data(contentsOf: URL(fileURLWithPath: "Examples/deepseek-harness.json")))
+check(harnessFile.rules[harnessID] == "system")
+check(VoiceButtons.profiles[harnessID] != nil)
+check(NativeApp.buttons(for: harnessID)?.canSubmit == false)
+for label in ["Cancel", "取消", "Retry", "Insert", "Send", "Start dictation", "Stop recording", "Start recording (Ctrl+M)"] {
+    check(VoiceControl.match(label, profile: harnessLabels) == nil)
+}
+for label in harnessLabels.start.union(harnessLabels.stop) {
+    check(VoiceControl.match(label) == nil)
+    check(VoiceControl.match(label, help: "Ctrl+M", profile: harnessLabels)?.shortcut == false)
+}
 for title in ["Start Dictation…", "Start Dictation...", "開始聽寫", " 开始听写 "] {
     check(SystemDictationCommand.select(titles: ["Copy", title], startOnly: true) == .item(1, .start))
     check(SystemDictationCommand.select(titles: [title, title], startOnly: false) == .blocked)

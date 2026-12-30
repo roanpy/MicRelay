@@ -13,6 +13,16 @@ enum TriggerResult {
     case system(SystemDictationCommand?)
     case feedback(StopPhase)
     var phase: StopPhase? { if case .feedback(let phase) = self { return phase }; return nil }
+    // An intentional manual handoff is a normal stop, not a failed submission.
+    // Presentation only: preserve the precise reason in the activity log.
+    var noticePhase: StopPhase? {
+        switch self {
+        case .preserved(.recovered), .preserved(.draft), .preserved(.blankLine),
+             .preserved(.attachment), .preserved(.menu), .preserved(.editing), .preserved(.interaction):
+            return .manual
+        default: return phase
+        }
+    }
     var message: String {
         switch self {
         case .requested(let message), .rejected(let message): return message
@@ -164,8 +174,9 @@ final class Dictation {
               front.bundleIdentifier == observed.app.rawValue else { return .lost }
         let now = ProcessInfo.processInfo.systemUptime
         if case let .waiting(deadline) = observed.gap, now >= deadline { return .lost }
-        var sameWindow = false
-        if let current = Focus.current(onMissing: { sameWindow = CFEqual($0, observed.focus.window) }) {
+        guard let sample = Focus.snapshot(), sample.pid == observed.focus.pid,
+              CFEqual(sample.window, observed.focus.window) else { return .lost }
+        if let current = sample.focus {
             if case let .waiting(deadline) = observed.gap {
                 guard observed.focus == current, observed.focus.plainWindow,
                       observed.input == Self.input,
@@ -176,7 +187,7 @@ final class Dictation {
             let same = observed.focus == current || (observed.app == .codex && observed.focus.ancestorFocused(current))
             return same ? .matched : .lost
         }
-        guard allowStartupGap, sameWindow, observed.app == .codex,
+        guard allowStartupGap, observed.app == .codex,
               AXIsProcessTrusted(), observed.focus.plainWindow, observed.input == Self.input else { return .lost }
         if observed.confirmed {
             // One missed 650 ms poll may recover only the ability to stop.
@@ -219,13 +230,12 @@ final class Dictation {
 
     var retainsFocus: Bool { trackingFocus() == .matched }
     func activeState() -> PanelState? {
-        guard let observed, AXIsProcessTrusted(), retainsFocus,
-              observed.focus.plainWindow,
+        guard let observed, AXIsProcessTrusted(), observed.focus.plainWindow,
               SessionGuard.valid(age: ProcessInfo.processInfo.systemUptime - observed.start,
                                  confirmed: observed.confirmed, sameFocus: retainsFocus,
                                  sameRoute: true) else { return nil }
         if observed.app != .codex {
-            guard observed.focus.voiceControl()?.match.action == .stop, retainsFocus else { return nil }
+            guard observed.focus.voiceControl(in: observed.app)?.match.action == .stop, retainsFocus else { return nil }
             self.observed?.confirmed = true
             return .recording(false)
         }
@@ -279,7 +289,7 @@ final class Dictation {
         if let receipt { return observeReceipt(receipt, auto: auto) }
         if var stop = manualStop {
             let same = AXIsProcessTrusted() && stop.focus.current(in: stop.app)
-            let control = same && stop.focus.acceptsDictation ? stop.focus.voiceControl()?.match.action : nil
+            let control = same && stop.focus.acceptsDictation ? stop.focus.voiceControl(in: stop.app)?.match.action : nil
             let outcome = stop.gate.sample(age: ProcessInfo.processInfo.systemUptime - stop.start,
                                            sameFocus: same && stop.focus.current(in: stop.app), control: control)
             switch outcome {
@@ -338,9 +348,9 @@ final class Dictation {
             return nil
         }
         guard focus.plainWindow else { return fail(tr("窗口已变，未发送", "Window changed")) }
-        let stopped = focus.stopped
+        let (stopped, available) = focus.stopObservation()
         let count = stopped && task.gate.submit ? focus.characterCount : nil
-        let action = stopped && task.gate.submit ? focus.finishedAction() : nil
+        let action = task.gate.submit ? available : nil
         let intent = action?.kind.intent(mode)
         if let kind = action?.kind, intent == nil {
             return fail(kind == .queue ? tr("忙时未排队，文字保留", "Busy · Not queued") :
@@ -382,8 +392,7 @@ final class Dictation {
                   confirmed.kind.intent(mode) == intent, CFEqual(send,confirmed.button),
                   focus.characterCount == count, AXIsProcessTrusted(), focus.sameCodex,
                   task.clicks == Self.clicks, keys == SessionInputSource.counterForEventType(.hidSystemState, eventType: .keyDown),
-                  withinWindow(),
-                  ProcessInfo.processInfo.systemUptime - task.started < 300 else {
+                  withinWindow() else {
                 return fail(tr("发送前状态变化，未发送", "State changed · Not sent"))
             }
             let alternate = confirmed.kind == .queue && intent == .steer
@@ -439,7 +448,10 @@ final class Dictation {
     private func controlDictation(_ focus: Focus, in app: NativeApp, viaButton: Bool = false) -> TriggerResult {
         let now = ProcessInfo.processInfo.systemUptime
         let age = observed.map { now - $0.start } ?? 0
-        let control = focus.voiceControl()?.match.action
+        let control = focus.voiceControl(in: app)?.match.action
+        if observed == nil, control == nil, VoiceButtons.profiles[app.rawValue] != nil {
+            return .rejected(tr("请启用语音插件并点入输入框", "Enable voice input and focus the editor"))
+        }
         guard let action = VoiceControl.next(session: observed != nil, current: control, age: age),
               focus.performVoiceAction(action, in: app, viaButton: observed?.viaButton ?? viaButton) else {
             reset()
@@ -514,11 +526,11 @@ final class Dictation {
             !Task.isCancelled && generation == epoch && Self.input == baseline &&
                 VoiceTarget.front?.processIdentifier == pid && AXIsProcessTrusted() && stillAllowed()
         }
-        var missingWindow: AXUIElement?
-        var initialFocus = Focus.current(onMissing: { missingWindow = $0 })
+        let sample = Focus.snapshot()
+        var initialFocus = sample?.focus
         var resumed = false
         if observed == nil, route == .codex, let expected, expected.pid == pid,
-           let window = initialFocus?.window ?? missingWindow, CFEqual(window, expected.window),
+           let sample, sample.pid == pid, CFEqual(sample.window, expected.window),
            expected.webArea || (expected.composerTextArea && (initialFocus == nil || initialFocus?.webArea == true)),
            expected.plainWindow {
             // If the page already handed focus to an editor, pin that editor
@@ -530,7 +542,7 @@ final class Dictation {
                     anchor = current
                 } else if !expected.ancestorFocused(current) { return interrupted }
             }
-            initialFocus = await StartupFocus.recover(pid: pid, window: window, expected: anchor) {
+            initialFocus = await StartupFocus.recover(pid: pid, window: sample.window, expected: anchor) {
                 allowed() && self.observed == nil
             }
             guard allowed(), observed == nil else { return interrupted }
@@ -566,11 +578,11 @@ final class Dictation {
             return await systemDictation(focus, startOnly: startOnly, menuOnly: rule == .menuOnly,
                                          prepareInput: prepareInput, allowed: allowed)
         case .controls(let profile):
-            if let prepareInput, observed == nil, focus.voiceControl()?.match.action == .start {
+            if let prepareInput, observed == nil, focus.voiceControl(in: profile)?.match.action == .start {
                 guard allowed(), Focus.current() == focus else { return interrupted }
                 if let error = await prepareInput() { return .rejected(error) }
                 guard allowed(), Focus.current() == focus, focus.plainWindow,
-                      focus.voiceControl()?.match.action == .start else { return interrupted }
+                      focus.voiceControl(in: profile)?.match.action == .start else { return interrupted }
             }
             return controlDictation(focus, in: profile, viaButton: viaButton)
         case .codex:
@@ -586,9 +598,11 @@ final class Dictation {
                 reset()
                 return .rejected(tr("请选择对话并点入输入框", "Select chat and editor"))
             }
-            let focused = observed == nil ? await focus.restoreFocus(from: origin, allowed: allowed) : Focus.current() == focus
+            if observed == nil && origin != focus {
+                guard await focus.restoreFocus(from: origin, allowed: allowed) else { return interrupted }
+            }
             guard allowed() else { return interrupted }
-            guard focused, focus.plainWindow, Focus.current() == focus else {
+            guard focus.plainWindow, Focus.current() == focus else {
                 reset()
                 return .rejected(tr("请选择对话并点入输入框", "Select chat and editor"))
             }
@@ -621,7 +635,7 @@ final class Dictation {
                 if startOnly { return .rejected(tr("请检查原窗口", "Check original window")) }
                 return requestStop(focus, start: now, reason: .noSession)
             }
-            let labels: Set<String> = ["听写", "Dictate", "聽寫"]
+            let labels = ComposerPolicy.dictateLabels
             guard let button = focus.dictationButton(labels: labels) else {
                 return .rejected(tr("请检查听写按钮", "Check dictation button"))
             }
@@ -631,7 +645,7 @@ final class Dictation {
             if let prepareInput, method != .reject {
                 guard allowed(), focus.sameCodex else { return interrupted }
                 if let error = await prepareInput() { return .rejected(error) }
-                guard allowed(), focus.sameCodex, focus.plainWindow, focus.stopControl() == nil,
+                guard allowed(), focus.sameCodex, focus.stopControl() == nil,
                       let current = focus.dictationButton(labels: labels), CFEqual(current, button),
                       attr(current, kAXEnabledAttribute) as? Bool == true else { return interrupted }
             }
@@ -639,6 +653,7 @@ final class Dictation {
             // A recalled page does not prove this editor was previously selected.
             let recovered = resumed || recoveredFocus || origin != focus
             let reason = recovered ? ManualReason.recovered : focus.startReason(enabled: maySend)
+            guard allowed() else { return interrupted }
             switch method {
             case .shortcut:
                 guard let keys = DictationKey.events(), let current = focus.dictationButton(labels: labels),

@@ -104,6 +104,7 @@ if CommandLine.arguments.dropFirst().first == "--fixture" {
         ("disabled", "test", ["Dictate","Send"]),
         ("queue", "test", ["Dictate","Queue"]),
         ("steer", "test", ["听写","插队"]),
+        ("stopping", "test", ["Dictate","Stop dictation","Stop dictation","Send"]),
         ("mixed", "test", ["听写","插队","发送"]),
         ("nested", "test", ["听写","发送"])
     ] {
@@ -166,7 +167,7 @@ let client = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(client, 0.2)
 var checked = Set<String>()
 let deadline = ProcessInfo.processInfo.systemUptime + 3
-while child.isRunning && checked.count < 40 && ProcessInfo.processInfo.systemUptime < deadline {
+while child.isRunning && checked.count < 41 && ProcessInfo.processInfo.systemUptime < deadline {
     Thread.sleep(forTimeInterval: 0.12)
     guard let window = (property(client, kAXWindowsAttribute) as? [AXUIElement])?.first,
           let views = property(window, kAXChildrenAttribute) as? [AXUIElement] else { continue }
@@ -206,6 +207,12 @@ while child.isRunning && checked.count < 40 && ProcessInfo.processInfo.systemUpt
                     continue
                 }
                 guard target.hasDictate else { continue }
+                if tag == "post-stopping" {
+                    let sample = target.stopObservation()
+                    precondition(!sample.stopped && sample.action == nil)
+                    checked.insert(tag)
+                    continue
+                }
                 precondition(target.stopped)
                 precondition(target.startReason(enabled:false) == .disabled)
                 precondition((target.startReason(enabled:true) == nil) == ["post-line","post-idle","post-idleLine","post-disabledIdle"].contains(tag),tag)
@@ -235,4 +242,4 @@ while child.isRunning && checked.count < 40 && ProcessInfo.processInfo.systemUpt
 }
 child.waitUntilExit()
 print("Verified", checked.count, "isolated AppKit controls")
-if checked.count != 40 || child.terminationStatus != 0 { exit(1) }
+if checked.count != 41 || child.terminationStatus != 0 { exit(1) }

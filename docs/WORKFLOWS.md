@@ -1,6 +1,46 @@
 # MicRelay 跨应用操作与验收计划
 
-<a id="build-58"></a>
+## Build 66
+
+沿用 [Build 65 实机步骤](#build-65)。第一轮从另一个应用切回时记录是否首次出现波形。若恢复焦点，即使已开启自动发送也应保留文字。用已聚焦的空输入框重新开始一轮，单独检查正常发送。
+
+Use the [Build 65 hardware checks](#build-65). Note whether the first trigger from another app starts dictation. Recovered focus must leave text for manual review even with auto-send enabled. Start a separate run in an empty, focused editor to check normal sending.
+
+## Build 65
+
+**实机待验收**　先在「权限与检查」核对辅助功能和快捷键，使用 DJI 时再核对输入监控。记下当前目标、收音方式和发送设置。用专门的测试对话，避开已有草稿、附件和正在处理实际工作的任务。
+
+1. **先只测启停。** 开启「操作与设备 → 仅测试启停」。在「应用规则」固定 Codex，让唯一窗口的空输入框获得焦点，再切到其他应用。双击 Fn，确认切回原对话并出现波形，等文字稳定后再双击 Fn。应停止并保留文字。只清掉测试文字，改用 DJI 单次短按开始、单次短按结束。选用「按触发方式」时核对两轮的系统输入。
+2. **测试目标保护。** 刚启动或有多个未锁定的窗口时，应提示选择目标。取消固定后，再从一个未启用的应用触发，不应跳回 Codex。更改应用快捷键也不应自动固定目标。
+3. **最后测发送。** 仅在允许发送测试消息时结束启停测试。点入空输入框，分别用 Fn 和 DJI 在空闲时测普通发送、在测试任务进行时测「插队引导」。每轮只应收到一条。焦点经恢复或已有测试草稿时，文字应保留。回执不明时先查看对话和队列，避免重发。
+
+完成后恢复原设置。若异常，记录构建号、触发来源和「最近操作」的状态即可。
+
+**Pending hardware checks**　Check Accessibility and shortcuts in **Access & keys**. For DJI, check Input Monitoring too. Note the original target, microphone policy and send settings. Use a dedicated test chat without attachments, personal drafts or active work.
+
+1. **Start and stop only.** Enable **Controls → Test without sending**. Pin Codex in **App rules**, focus the empty editor in its only window and switch away. Double-press Fn to return and start. Once text settles, double-press Fn again. The waveform should disappear and the text should remain. Clear only the test text. Repeat with one short DJI press at each end. With **By trigger**, check the system input on each run.
+2. **Check targeting.** On launch or with multiple unlocked windows, expect a prompt to select the target. Unpin Codex and trigger from a disabled app. Codex should stay in the background. Assigning an app shortcut must not pin it.
+3. **Check delivery last.** Only leave test mode for delivery checks when authorized to send test messages. Start in an empty, focused editor. Test Fn and DJI separately with an idle chat and with **Steer** during a test task. Expect one message per run. Recovered focus or an existing test draft should leave text for review. Check the conversation and queue before retrying an uncertain delivery.
+
+Restore the original settings. For issues, report only the build, trigger and status from Recent activity.
+
+<a id="build-68"></a>
+
+## Build 68
+
+**DSH 推荐路径（系统听写）**
+
+1. 在系统「键盘」打开听写，在 MicRelay「应用规则」为 DSH 选「系统听写」。
+2. 在 DSH 空输入框聚焦，双击 Fn 启动，再双击 Fn 停止；单独一轮用 DJI 短按重复。确认系统听写图标消失且文字保留，再手动发送。
+3. 原生按钮属实验选项，DSH 0.4.0-rc.2 本机实测未启动原生录音，不作为默认验收项。
+
+**DSH recommended path (macOS Dictation)**
+
+1. Enable Dictation in macOS Keyboard settings and choose **System Dictation** for DSH in **App rules**.
+2. Focus an empty DSH prompt. Double-press Fn to start and stop. In a separate run, tap DJI once at each end. Check that the macOS indicator disappears and text remains, then send manually.
+3. Native buttons are experimental. DSH 0.4.0-rc.2 did not start native recording in live testing, so they are not part of the default acceptance path.
+
+<a id="build-59"></a>
 
 ## Build 59
 

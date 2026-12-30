@@ -1,0 +1,7 @@
+{
+  "com.deepseek.dsh": {
+    "name": "DeepSeek Harness",
+    "start": ["开始录音", "Start recording"],
+    "stop": ["停止并识别", "Stop and transcribe"]
+  }
+}

@@ -63,7 +63,18 @@ struct Focus: Equatable {
     let pid: pid_t
     let window, editor: AXUIElement
 
-    static func current(onMissing: ((AXUIElement) -> Void)? = nil) -> Focus? {
+    // A missing snapshot is unsafe. Only AX.noValue yields a known window
+    // without an editor and permits bounded recovery.
+    struct Snapshot {
+        let pid: pid_t
+        let window: AXUIElement
+        let editor: AXUIElement?
+        var focus: Focus? { editor.map { Focus(pid: pid, window: window, editor: $0) } }
+    }
+
+    static func current() -> Focus? { snapshot()?.focus }
+
+    static func snapshot() -> Snapshot? {
         guard let pid = VoiceTarget.front?.processIdentifier else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
@@ -72,23 +83,24 @@ struct Focus: Equatable {
                   children(candidate).contains { attr($0, kAXRoleAttribute) as? String == "AXGroup" }
               }),
               let group = children(window).first(where: { attr($0, kAXRoleAttribute) as? String == "AXGroup" }) else { return nil }
-        if fixtureMissingFocus { onMissing?(window); return nil }
+        if fixtureMissingFocus { return Snapshot(pid: pid, window: window, editor: nil) }
         let row = children(group)
         guard let first = row.first else { return nil }
         // Only in the isolated fixture, model the toolbar receiving focus after ⌘Return.
-        let editor = row.count == 2 && label(row[1]) == "Steer" ? row[1] : first
+        let wrapped = attr(first, kAXRoleAttribute) as? String == "AXGroup" && VoiceButtons.profiles[fixtureHost.rawValue] != nil
+        let editor = wrapped ? (children(first).first ?? first) : (row.count == 2 && label(row[1]) == "Steer" ? row[1] : first)
         #else
         guard let window = element(app, kAXFocusedWindowAttribute) else { return nil }
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
         // Only a missing value permits startup recovery. Never recover from a secure field,
         // a timeout, a denied request or a missing window.
-        if status == .noValue { onMissing?(window) }
+        if status == .noValue { return Snapshot(pid: pid, window: window, editor: nil) }
         guard status == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let editor = value as! AXUIElement
         guard attr(editor, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return nil }
         #endif
-        return Focus(pid: pid, window: window, editor: editor)
+        return Snapshot(pid: pid, window: window, editor: editor)
     }
 
     static func == (a: Focus, b: Focus) -> Bool {
@@ -128,10 +140,16 @@ struct Focus: Equatable {
         attr(editor, kAXRoleAttribute) as? String == "AXTextField" && acceptsDictation
     }
 
-    private func buttonsBesideEditor(allowField: Bool) -> [AXUIElement] {
+    private func buttonsBesideEditor(allowField: Bool, allowWrapper: Bool = false) -> [AXUIElement] {
         guard composerTextArea || (allowField && editableField), let parent = element(editor, kAXParentAttribute) else { return [] }
         var level = children(parent)
         guard level.count <= 16, level.contains(where: { CFEqual($0,editor) }) else { return [] }
+        // Only a solitary editor wrapper may be transparent. Never search the window.
+        if allowWrapper, level.count == 1, attr(parent, kAXRoleAttribute) as? String == "AXGroup",
+           let row = element(parent, kAXParentAttribute), attr(row, kAXRoleAttribute) as? String == "AXGroup" {
+            level = children(row)
+            guard level.count <= 16, level.contains(where: { CFEqual($0, parent) }) else { return [] }
+        }
         var result: [AXUIElement] = []
         var remaining = 48
         for depth in 0...2 {
@@ -158,16 +176,15 @@ struct Focus: Equatable {
         return result
     }
 
-    private var controls: [String] { composerButtons.map(Self.label) }
-
     // No search for another editor after starting. Only tolerate focus on an
     // ancestor of this very same editor, in the original window and process.
     func ancestorFocused(_ current: Focus) -> Bool {
         guard current.pid == pid, CFEqual(window,current.window),
-              ComposerPolicy.canRecover(role: attr(current.editor,kAXRoleAttribute) as? String ?? "") else { return false }
+              let role = attr(current.editor, kAXRoleAttribute) as? String,
+              ComposerPolicy.canRecover(role: role) else { return false }
         var node = editor
         // The desktop web area can sit 24 levels above the composer.
-        let limit = current.webArea ? 32 : 14
+        let limit = role == "AXWebArea" ? 32 : 14
         for _ in 0..<limit {
             guard let parent = element(node,kAXParentAttribute) else { break }
             if CFEqual(parent,current.editor) { return true }
@@ -178,7 +195,7 @@ struct Focus: Equatable {
     }
 
     var hasDictate: Bool {
-        controls.contains(where: ["听写", "Dictate", "聽寫"].contains)
+        composerButtons.contains { ComposerPolicy.dictateLabels.contains(Self.label($0)) }
     }
 
     // Ignore only one explicitly disabled Send. Unknown state, duplicate
@@ -257,10 +274,12 @@ struct Focus: Equatable {
             })
             return ready ? self : nil
         }
-        guard ComposerPolicy.canRecover(role: attr(editor, kAXRoleAttribute) as? String ?? "")
-        else { return nil }
+        guard let role = attr(editor, kAXRoleAttribute) as? String,
+              ComposerPolicy.canRecover(role: role) else { return nil }
         let deadline = ProcessInfo.processInfo.systemUptime + 0.9
-        var todo = [window]
+        // A sibling web view may have its own composer. Never leave the focused page.
+        let page = role == "AXWebArea"
+        var todo = [page ? editor : window]
         var match: Focus?
         var slice = ProcessInfo.processInfo.systemUptime
         while let node = todo.popLast() {
@@ -268,11 +287,13 @@ struct Focus: Equatable {
             guard now < deadline else { return nil }
             if now - slice >= 0.008 {
                 await Task.yield()
-                guard allowed(), Focus.current() == self else { return nil }
+                guard allowed(), let live = Focus.current(),
+                      live == self || (page && live == match) else { return nil }
                 slice = ProcessInfo.processInfo.systemUptime
             }
-            let role = attr(node, kAXRoleAttribute) as? String
-            if role == "AXSheet" || role == "AXDialog" { return nil }
+            guard let role = attr(node, kAXRoleAttribute) as? String,
+                  role != "AXSheet", role != "AXDialog" else { return nil }
+            if page && role == "AXWebArea" && !CFEqual(node, editor) { continue }
             if role == "AXTextArea" {
                 let candidate = Focus(pid: pid, window: window, editor: node)
                 if candidate.hasDictate || candidate.dictationSend() != nil || candidate.stopControl() != nil {
@@ -283,7 +304,9 @@ struct Focus: Equatable {
                 todo += children(node)
             }
         }
-        guard allowed(), ProcessInfo.processInfo.systemUptime < deadline, let match, let current = Focus.current(), current == self || current == match else { return nil }
+        guard let match, !page || match.ancestorFocused(self),
+              let current = Focus.current(), current == self || current == match,
+              allowed(), ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         return match
     }
 
@@ -303,10 +326,8 @@ struct Focus: Equatable {
         guard allowed(), requestFocus(from: origin) else { return false }
         return await ComposerPolicy.waitForFocus({
             guard allowed() else { return nil }
-            var gap = false
-            guard let latest = Focus.current(onMissing: { gap = CFEqual($0, window) }) else {
-                return gap && origin.webArea && plainWindow ? false : nil
-            }
+            guard let sample = Focus.snapshot(), sample.pid == pid, CFEqual(sample.window, window) else { return nil }
+            guard let latest = sample.focus else { return origin.webArea && plainWindow ? false : nil }
             if latest == self { return true }
             return latest == origin ? false : nil
         })
@@ -384,12 +405,13 @@ struct Focus: Equatable {
 
     var sameCodex: Bool { current(in: .codex) }
 
-    func voiceControl() -> (button: AXUIElement, match: VoiceControl.Match)? {
+    func voiceControl(in app: NativeApp? = nil) -> (button: AXUIElement, match: VoiceControl.Match)? {
+        let profile = app.flatMap { VoiceButtons.profiles[$0.rawValue] }
         var candidate: (AXUIElement, VoiceControl.Match)?
-        let buttons = buttonsBesideEditor(allowField: true)
+        let buttons = buttonsBesideEditor(allowField: true, allowWrapper: profile != nil)
         let actions = buttons.compactMap { ComposerAction(Self.label($0)) }
         for button in buttons {
-            guard let match = VoiceControl.match(Self.label(button), help: attr(button, kAXHelpAttribute) as? String ?? "") else { continue }
+            guard let match = VoiceControl.match(Self.label(button), help: attr(button, kAXHelpAttribute) as? String ?? "", profile: profile) else { continue }
             guard candidate == nil, attr(button, kAXEnabledAttribute) as? Bool == true else { return nil }
             // A terminal may interpret Control-M as Return. Require a distinct
             // Send sibling even when the control advertises the shortcut.
@@ -399,9 +421,9 @@ struct Focus: Equatable {
     }
 
     func performVoiceAction(_ expected: VoiceControl, in app: NativeApp, viaButton: Bool) -> Bool {
-        guard app != .codex, let first = voiceControl(), first.match.action == expected,
+        guard app != .codex, let first = voiceControl(in: app), first.match.action == expected,
               acceptsDictation, current(in: app),
-              let verified = voiceControl(), first.match == verified.match,
+              let verified = voiceControl(in: app), first.match == verified.match,
               CFEqual(first.button, verified.button), current(in: app) else { return false }
         if !viaButton && app.allowsControlM && first.match.shortcut {
             guard let keys = DictationKey.antigravityEvents() else { return false }
@@ -415,21 +437,25 @@ struct Focus: Equatable {
         !hasDictate && (dictationSend() != nil || stopControl() != nil)
     }
 
-    var stopped: Bool {
-        acceptsDictation && hasDictate && stopControl() == nil && dictationSend() == nil
-    }
+    typealias Action = (button: AXUIElement, kind: ComposerAction)
 
-    // This is only consulted *after* a verified dictation session and ESC.
-    // A generic send button in an arbitrary window cannot initiate a send.
-    func finishedAction() -> (button: AXUIElement, kind: ComposerAction)? {
-        guard stopped else { return nil }
+    // One button traversal per observation. Never reuse it across timer ticks
+    // or for the independent final checks before dispatch.
+    func stopObservation() -> (stopped: Bool, action: Action?) {
+        guard acceptsDictation else { return (false, nil) }
         let buttons = composerButtons
         let labels = buttons.map(Self.label)
+        guard labels.contains(where: ComposerPolicy.dictateLabels.contains),
+              !labels.contains(where: ComposerPolicy.stopLabels.contains),
+              dictationSend() == nil else { return (false, nil) }
         guard let kind = ComposerAction.unique(labels),
               let index = labels.firstIndex(where: { ComposerAction($0) == kind }),
-              attr(buttons[index], kAXEnabledAttribute) as? Bool == true else { return nil }
-        return (buttons[index], kind)
+              attr(buttons[index], kAXEnabledAttribute) as? Bool == true else { return (true, nil) }
+        return (true, (buttons[index], kind))
     }
+
+    var stopped: Bool { stopObservation().stopped }
+    func finishedAction() -> Action? { stopObservation().action }
 
     func finishedSend(mode: BusyMode = .manual) -> AXUIElement? {
         guard let action = finishedAction(), action.kind.allowed(mode) else { return nil }
@@ -504,11 +530,8 @@ enum StartupFocus {
             }
         }, sample: {
             guard pinned() else { return .cancel }
-            var missing = false
-            guard let current = Focus.current(onMissing: { missing = CFEqual($0, window) }) else {
-                return missing ? .missing : .cancel
-            }
-            guard current.pid == pid, CFEqual(current.window, window) else { return .cancel }
+            guard let sample = Focus.snapshot(), sample.pid == pid, CFEqual(sample.window, window) else { return .cancel }
+            guard let current = sample.focus else { return .missing }
             if current.webArea {
                 guard origin == nil || current == origin,
                       pinnedEditor?.ancestorFocused(current) != false else { return .cancel }

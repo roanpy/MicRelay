@@ -17,6 +17,8 @@ enum FixtureInput {
 #endif
 
 var fixtureProcess: Process?
+let voiceCases = ["dshZH": ["开始录音", "停止并识别", "取消"],
+                  "dshEN": ["Start recording", "Stop and transcribe", "Cancel"]]
 var fixtureHost = NativeApp.codex
 var fixtureAllowsAlternate = false
 var fixtureMissingFocus = false
@@ -38,7 +40,13 @@ if CommandLine.arguments.contains("--fixture") {
     panel.contentView!.addSubview(group)
     let editor = NSTextView(frame: NSRect(x: 2, y: 52, width: 270, height: 60))
     editor.string = ["draft","alternateDraft","menuDraft"].contains(scenario) ? "x" : "\n"
-    group.addSubview(editor)
+    if scenario == "dshZH" {
+        let wrapper = NSView(frame: group.bounds)
+        wrapper.setAccessibilityElement(true)
+        wrapper.setAccessibilityRole(.group)
+        group.addSubview(wrapper)
+        wrapper.addSubview(editor)
+    } else { group.addSubview(editor) }
     final class Fixture: NSObject {
         var n = [0,0,0,0,0]
         let editor: NSTextView
@@ -64,11 +72,13 @@ if CommandLine.arguments.contains("--fixture") {
         }
         @objc func clicked(_ sender: NSButton) {
             if sender.tag == 0 && n[0] == 0 { start() }
+            else if voiceCases[mode] != nil && sender.tag == 1 { stop() }
             else if sender.tag == 0 && ["custom","agButton"].contains(mode) { stop() }
             else { n[3] += 1; clear() }
         }
         func start() {
             n[0] += 1
+            if let labels = voiceCases[mode] { buttons([labels[2], labels[1]]); return }
             if ["ag","agButton","custom"].contains(mode) {
                 buttons(["Stop voice input (Ctrl+M)", "Send"])
             } else { buttons(["Cancel dictation","Stop dictation","Send"]) }
@@ -76,6 +86,14 @@ if CommandLine.arguments.contains("--fixture") {
         }
         func stop() {
             n[1] += 1
+            if let labels = voiceCases[mode] {
+                buttons(["Cancel"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    self.editor.string = "synthetic"
+                    self.buttons([labels[0], "Send"])
+                }
+                return
+            }
             if mode == "wave" { return }
             if ["ag","agButton","custom"].contains(mode) {
                 buttons(["Start voice input (Ctrl+M)", "Send"])
@@ -128,10 +146,10 @@ if CommandLine.arguments.contains("--fixture") {
             // Only the parent test process is permitted to drive this editor.
             guard event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getppid()) else { return nil }
             switch event.keyCode {
-            case 2 where mode != "codexButton" && event.modifierFlags.contains([.command,.shift]): start()
+            case 2 where voiceCases[mode] == nil && mode != "codexButton" && event.modifierFlags.contains([.command,.shift]): start()
             case 46 where event.modifierFlags.contains(.control) && mode == "ag":
                 if n[0] == 0 { start() } else { stop() }
-            case 53 where mode != "ag" && mode != "custom": stop()
+            case 53 where voiceCases[mode] == nil && mode != "ag" && mode != "custom": stop()
             case 36:
                 let flags = event.modifierFlags.intersection([.command,.shift,.option,.control,.function])
                 if flags == .command { n[4] += 1 }
@@ -143,7 +161,13 @@ if CommandLine.arguments.contains("--fixture") {
             return nil
         }
     }
-    let fixture = Fixture(editor, group, scenario)
+    let toolbar = NSView(frame: group.bounds)
+    if voiceCases[scenario] != nil {
+        toolbar.setAccessibilityElement(true)
+        toolbar.setAccessibilityRole(.group)
+        group.addSubview(toolbar)
+    }
+    let fixture = Fixture(editor, voiceCases[scenario] == nil ? group : toolbar, scenario)
     if scenario.hasPrefix("system") {
         let bar = NSMenu()
         let first = NSMenuItem(); first.submenu = NSMenu(); bar.addItem(first)
@@ -164,7 +188,8 @@ if CommandLine.arguments.contains("--fixture") {
         app.mainMenu = bar
     }
     if !scenario.hasPrefix("focus") {
-        fixture.buttons(["ag","agButton","custom"].contains(scenario) ? ["Start voice input (Ctrl+M)", "Send"] : ["Dictate"])
+        if let labels = voiceCases[scenario] { fixture.buttons([labels[0], "Send"]) }
+        else { fixture.buttons(["ag","agButton","custom"].contains(scenario) ? ["Start voice input (Ctrl+M)", "Send"] : ["Dictate"]) }
     }
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: fixture.key)
     if scenario == "windows" {
@@ -175,8 +200,31 @@ if CommandLine.arguments.contains("--fixture") {
         second.ignoresMouseEvents = true
         second.orderFrontRegardless()
     }
+    if scenario.hasPrefix("page") {
+        // Two embedded pages in one window. Only the first one has focus.
+        func container(_ parent: NSView, _ role: String) -> NSView {
+            let view = NSView(frame: parent.bounds)
+            view.setAccessibilityElement(true)
+            view.setAccessibilityRole(.init(rawValue: role))
+            parent.addSubview(view)
+            return view
+        }
+        for child in group.subviews { child.removeFromSuperview() }
+        let page = container(group, "AXWebArea")
+        let sibling = container(group, "AXWebArea")
+        func composer(in page: NSView) {
+            let box = container(page, "AXGroup")
+            box.addSubview(NSTextView(frame: box.bounds))
+            let button = NSButton(frame: box.bounds)
+            button.setAccessibilityLabel("Dictate")
+            box.addSubview(button)
+        }
+        if scenario != "pageEmpty" { composer(in: page) }
+        if scenario == "pageDuplicate" { composer(in: page) }
+        composer(in: sibling)
+    }
     panel.orderFrontRegardless()
-    panel.makeFirstResponder(editor)
+    if !scenario.hasPrefix("page") { panel.makeFirstResponder(editor) }
     DispatchQueue.global().async {
         if scenario.hasPrefix("focus") {
             _ = FileHandle.standardInput.readData(ofLength: 1)
@@ -216,12 +264,29 @@ func writeEnter(_ value: String) throws {
     child.arguments = ["--fixture", name]
     try child.run()
     fixtureProcess = child
-    fixtureHost = ["ag","agButton"].contains(name) ? .antigravity : name == "custom" ? NativeApp.buttons(for: "org.example.Writer")! : .codex
+    defer { fixtureProcess = nil; if child.isRunning { child.terminate() } }
+    fixtureHost = voiceCases[name] != nil ? NativeApp.buttons(for: "com.deepseek.dsh")! : ["ag","agButton"].contains(name) ? .antigravity : name == "custom" ? NativeApp.buttons(for: "org.example.Writer")! : .codex
+    if name.hasPrefix("page") {
+        var page: Focus?
+        for _ in 0..<25 {
+            Thread.sleep(forTimeInterval: 0.08)
+            if let live = Focus.current(), live.webArea, let parent = element(live.editor, kAXParentAttribute), children(parent).count == 2 {
+                page = live
+                break
+            }
+        }
+        guard let page else { print(name, "page unavailable"); return false }
+        let result = runIsolated { await page.composer(allowed: { true }) }
+        let ok = name == "pageUnique" ? result?.ancestorFocused(page) == true : result == nil
+        control.fileHandleForWriting.write(Data([1]))
+        child.waitUntilExit()
+        print(name, "scoped lookup", ok ? "PASS" : "FAIL")
+        return ok
+    }
     func ready(_ focus: Focus?) -> Bool {
         if name.hasPrefix("focus") { return focus?.composerTextArea == true && focus?.hasDictate == false }
-        return fixtureHost == .codex ? focus?.hasDictate == true : focus?.voiceControl()?.match.action == .start
+        return fixtureHost == .codex ? focus?.hasDictate == true : focus?.voiceControl(in: fixtureHost)?.match.action == .start
     }
-    defer { fixtureProcess = nil; if child.isRunning { child.terminate() } }
     let voice = name == "noObserver" ? Dictation(observeChanges: { _ in nil }) : Dictation()
     // The child can expose its controls before AppKit publishes the initial
     // accessibility text metrics. Require consecutive observations of the
@@ -322,9 +387,16 @@ func writeEnter(_ value: String) throws {
             return false
         }
         let lock = WindowLock(app: app, window: focus.window)
-        let ok = lock.valid && lock.matches(focus) && !lock.matches(nil) &&
+        guard let ready = Focus.snapshot(), ready.focus == focus else { return false }
+        fixtureMissingFocus = true
+        let missing = Focus.snapshot()
+        fixtureMissingFocus = false
+        guard let missing, missing.pid == focus.pid, CFEqual(missing.window, focus.window),
+              missing.focus == nil else { return false }
+        let ok = lock.valid && lock.matches(focus) && !lock.matches(missing.focus) &&
             !lock.matches(Focus(pid: focus.pid, window: focus.editor, editor: focus.editor)) &&
-            TargetRouter.uniqueWindow(focus) == (name == "single")
+            TargetRouter.uniqueWindow(ready) == (name == "single") &&
+            TargetRouter.uniqueWindow(missing) == (name == "single")
         control.fileHandleForWriting.write(Data([1]))
         child.waitUntilExit()
         print(name, "lock and window count", ok ? "PASS" : "FAIL")
@@ -338,17 +410,17 @@ func writeEnter(_ value: String) throws {
         try #"[{"command":"other","key":"Enter"}]"#.write(to: binding, atomically: true, encoding: .utf8)
     }
     fixtureAllowsAlternate = name.hasPrefix("alternate")
-    let trigger: Trigger = ["alternateDJI","queue","confirm","draft","swapDJI","menuDJI","deviceRemoved","disconnectConfirmed","interruptConfirmed"].contains(name) ? .receiver : .fn
+    let trigger: Trigger = ["dshZH","alternateDJI","queue","confirm","draft","swapDJI","menuDJI","deviceRemoved","disconnectConfirmed","interruptConfirmed"].contains(name) ? .receiver : .fn
     let auto = name != "manual" && name != "manualGap"
     let timing: Delivery = ["confirm","alternateConfirm","returnDuringReview","disconnectConfirmed","interruptConfirmed"].contains(name) ? .confirm : name == "ten" ? .ten :
         ["five","mutation","cancel","sameLength","inputReview"].contains(name) ? .five : .immediate
-    let wantsSteer = name.hasPrefix("steer") || name == "wrong" || (name.hasPrefix("alternate") && name != "alternateManual")
+    let wantsSteer = name == "dshZH" || name.hasPrefix("steer") || name == "wrong" || (name.hasPrefix("alternate") && name != "alternateManual")
     let busy: BusyMode = name.hasPrefix("queue") ? .queue : wantsSteer ? .steer : .manual
     var prepared = 0
-    let routeInput = ["send","ag","agButton","custom","codexButton","alternateDJI"].contains(name)
+    let routeInput = voiceCases[name] != nil || ["send","ag","agButton","custom","codexButton","alternateDJI"].contains(name)
     let prepare: (() async -> String?)? = routeInput ? { prepared += 1; return nil } : nil
     let first = runIsolated { await voice.trigger(target: focus.pid, route: fixtureHost.route, autoSend: auto, source: trigger,
-                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", rule: ["agButton","codexButton"].contains(name) ? .nativeButton : .inherit, prepareInput: prepare) }
+                              expected: focus, startOnly: true, recoveredFocus: name == "coldStart", rule: voiceCases[name] != nil ? .buttons : ["agButton","codexButton"].contains(name) ? .nativeButton : .inherit, prepareInput: prepare) }
     guard prepared == (routeInput ? 1 : 0) else { return false }
     if name == "startupGap" {
         fixtureMissingFocus = true
@@ -475,7 +547,7 @@ func writeEnter(_ value: String) throws {
     let counts = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let expected: StopPhase? = ["send","five","ten","confirm"].contains(name) ? .returned :
-        ["manual","manualGap","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled","alternateToolbar"].contains(name) ? .steered :
+        voiceCases[name] != nil || ["manual","manualGap","ag","custom","agButton","codexButton","swapDJI","swapFn"].contains(name) ? .manual : name == "queue" ? .queued : ["steer","alternateFn","alternateDJI","alternateConfirm","alternateDelayed","alternateDisabled","alternateToolbar"].contains(name) ? .steered :
         ["no-receipt","alternateNoReceipt"].contains(name) ? .textRemaining :
         ["alternateReplaced","alternateMissing","alternateAfterKey","alternateEnabled","alternateSingle","alternateAttachment"].contains(name) ? .steerRequested : nil
     let events = name.hasPrefix("alternate") && expected != nil ? "1,1,0,0,1" :
@@ -511,11 +583,13 @@ func writeEnter(_ value: String) throws {
 var cases = ["disconnectConfirmed","interruptConfirmed","micUnavailable","micInterrupted","deviceRemoved","inputReview","noObserver","sameLength","menuFn","menuDJI","menuDraft","single","windows","swapFn","swapDJI","alternateFn","alternateDJI","alternateConfirm","alternateManual","alternateDraft","alternateNoReceipt","ag","agButton","custom","codexButton","send","draft","manual","confirm","queue","steer","wrong","cancel","mutation","no-receipt","wave","ambiguous","five","ten"]
 #if SYNTHETIC_INPUT
 print("Synthetic input counters + isolated AppKit child")
+cases += ["pageUnique","pageEmpty","pageDuplicate"]
 cases += ["queueLateKey","steerLateClick","queueRevoked","sendRevoked","alternateRevoked"]
 cases += ["manualGap","recordingGap","alternateReplaced","coldStart","startupGap","alternateToolbar","focusReady","focusCancel","focusReset","focusInput","systemStart","systemStop","systemMissing","systemDuplicate","systemDisabled","systemRecall","systemMenuStart","systemMenuMissing"]
 cases += ["returnMissing","returnChanged","returnOverride","returnDuringReview"]
 cases += ["alternateDisabled","alternateDelayed","alternateEnabled","alternateMissing","alternateAfterKey","alternateSingle","alternateAttachment","alternateClick","alternateKey","alternateModifier"]
 #endif
+cases += voiceCases.keys.sorted()
 let passed = try MainActor.assumeIsolated {
     // Each scenario creates its own process, AppKit objects and AX handles.
     // Drain them between cases. Report every failed scenario without retries.

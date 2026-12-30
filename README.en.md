@@ -4,11 +4,11 @@
 
 # MicRelay · Dictation control for Mac
 
-[简体中文](README.md) · **English**　·　[**Download latest public DMG (Beta 56)**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
+[简体中文](README.md) · **English**　·　[**Download public DMG (Beta 56)**](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg)　·　[SHA-256](https://github.com/roanpy/MicRelay/releases/download/v0.9.9-beta.56/MicRelay-0.9.9-beta-build56-universal.dmg.sha256)　·　[Release notes](https://github.com/roanpy/MicRelay/releases/tag/v0.9.9-beta.56)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-142630?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-Universal-13665d)
-![Beta 63](https://img.shields.io/badge/0.9.9-Beta_63-13665d)
+![Beta 68](https://img.shields.io/badge/0.9.9-Beta_68-13665d)
 [![MIT](https://img.shields.io/badge/license-MIT-142630)](LICENSE)
 
 </div>
@@ -17,7 +17,7 @@ Start with the microphone you already use. Double-tap Fn in Codex, speak, then d
 
 > **Before installing**　This beta is ad hoc signed and has not been notarized by Apple. Check the source and checksum first.
 
-**New in Build 63**　When Codex briefly focuses the page, MicRelay waits for a stable editor in the same window. Recovered sessions leave text for manual sending. Desktop 26.1218.102019 now supports ⌘Return to steer with Enter to send, Queue by default and no conflicting binding.
+**Build 68 local candidate**　Select an enabled app in **App rules** and click **Pin this app**. Double-press Fn, tap DJI once or use the target app’s shortcut to switch back. Click **Follow active** to unpin it. If focus recovery is needed, send the text manually. The Beta 56 download above does not include this new button.
 
 [Install](#install) · [First dictation](#start) · [Microphone](#input) · [Menu and panel](#menu) · [Codex](#codex) · [Other apps](#apps) · [FAQ](#faq)
 
@@ -81,7 +81,7 @@ Quit and back up the previous app. Open the image, drag MicRelay into Applicatio
 
 Other modes ask for confirmation. **Changes to the default input persist and can affect other apps.** Your target app may have its own input setting. A visible receiver does not confirm a transmitter link. If a required input is missing or ambiguous, or switching cannot be confirmed, dictation will not start. [Device matching and limits](docs/WORKFLOWS.md#build-50)
 
-**Using Apple EarPods or another headset**　In **Controls → Input policy**, choose **By trigger**, open **Preferred mic…**, select the headset and save. MicRelay switches the system input at dictation start and leaves it selected afterwards. If the headset is offline, startup is blocked by default; enable **Use built-in mic when unavailable** to fall back. On reconnection, the next dictation uses the preferred device again. Changing or unplugging the input during a recording triggers the existing device-change protection and cancels automatic submission for that session. Check the target app if it overrides the system input. Only a local device UID digest and the fallback choice are saved. Build 59 does not map the inline remote.
+**Using Apple EarPods or another headset**　In **Controls → Input policy**, choose **By trigger**, open **Preferred mic…**, select the headset and save. MicRelay switches the system input at dictation start and leaves it selected afterwards. If the headset is offline, startup is blocked by default; enable **Use built-in mic when unavailable** to fall back. On reconnection, the next dictation uses the preferred device again. Changing or unplugging the input during a recording triggers the existing device-change protection and cancels automatic submission for that session. Check the target app if it overrides the system input. Only a local device UID digest and the fallback choice are saved. MicRelay does not map the inline remote.
 
 <a id="menu"></a>
 
@@ -135,13 +135,20 @@ Open **Settings → App rules → Codex → Native (default)**. Enable auto-send
 
 <a id="apps"></a>
 
+## DeepSeek Harness (DSH)
+
+**macOS Dictation** works in DSH and is the recommended mode in this build. Review and send manually. Turn on Dictation in System Settings → Keyboard, then choose **App rules → DeepSeek Harness → Use macOS Dictation** in MicRelay, or import the [DSH system dictation rule](Examples/deepseek-harness.json). Focus the DSH prompt, double-press Fn or tap DJI once to start, then repeat to finish. Watch for the macOS dictation indicator to disappear. If text remains, send it manually.
+
+**Experimental:** **Dictation buttons (beta)** includes Chinese and English native-button profiles ([native button rule](Examples/deepseek-harness-native.json)). On DSH 0.4.0-rc.2, MicRelay can locate the recording button, but live testing did not start native recording. A single press may follow macOS **Press 🌐 key to** settings. Native-button rules do not enable auto-send or steering.
+
 ## Configure another app
 
 By default only enabled foreground apps respond. In **App rules → Add app**, select an installed app, choose **Use macOS Dictation** and enable Dictation in Keyboard settings. Browser rules apply to every site. Avoid terminals, password fields and sensitive conversations.
 
 - For regular apps, MicRelay looks for a unique enabled Dictation command in Edit. Use system controls to finish if no clear stop command is available. You can also try experimental dictation button detection. **All apps outside Codex require manual sending**, including experimental native Antigravity dictation.
 - Preview [example rules](Examples/assistants.json) and check bundle IDs before merging. Rules cannot grant send permission or overwrite shortcuts, targets or saved chats. App discovery alone does not establish live compatibility.
-- In **Controls**, pin an app or lock the previous window. A pinned target can be recalled from other apps. After launch, select a chat before triggering again. Window locks expire on restart and cannot distinguish chats in the same window. Save a local chat link under Codex rules to open it separately from the menu. Confirm the destination before dictating.
+- With Codex pinned, one trigger can bring it forward and start dictation when a single window and its chat editor are ready. After launch or if the window is ambiguous, select the chat, focus the editor and trigger again. Apps using macOS Dictation need another trigger after switching. Pinning an app does not pin a chat or enable auto-send.
+- **Controls** also lets you select a target app or lock the previous window. Window locks expire on restart and cannot distinguish chats in the same window. To revisit a specific Codex chat, save its link under App rules and open it from the menu. Check the destination before dictating.
 
 Use [grouped rules](Examples/groups.json) to configure several apps at once. Preview the merge and read the [migration guide](docs/WORKFLOWS.md#build-42) before rolling back.
 
@@ -165,7 +172,7 @@ MicRelay does not record audio, read the clipboard or store conversations. Updat
 
 DJI USB `2ca3:4011` is the primary receiver. `2ca3:4008` is experimental. Taking exclusive control of a consumer-control interface may affect other media keys. Disable DJI or quit to release it. Direct Bluetooth, generic headset buttons and physical Intel Macs remain unverified.
 
-**Build 59 coverage**　On Apple Silicon, 3,852 policy checks, UI tests in both languages, 39 isolated controls and 76 simulated flows passed. Preferred input selection, duplicate-name handling, offline blocking, built-in fallback, unplug and reconnect were simulated. Live EarPods switching, physical buttons, live delivery and Intel hardware remain unverified. [Full results](docs/COMPATIBILITY.md#build-59)
+**Build 68 coverage**　Policy checks, bilingual UI tests, isolated controls and simulated flows passed. Physical buttons, switching between live apps and message delivery still need hardware testing. [Results and rerun commands](docs/COMPATIBILITY.md#build-68) · [Hardware checks](docs/WORKFLOWS.md#build-68)
 
 In Build 50 on an Apple Silicon Mac, both double Fn and DJI Mic Mini 2 taps switched the system input, started and stopped dictation, sent messages in idle Codex chats and steered active work. Rosetta test runs showed intermittent focus loss. See [release notes](RELEASE.md), [verification](docs/COMPATIBILITY.md#build-50), [workflows](docs/WORKFLOWS.md) and [privacy](SECURITY.md).
 

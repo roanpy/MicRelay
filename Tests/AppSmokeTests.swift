@@ -597,6 +597,17 @@ func runAppSmokeTests() {
             precondition(texts.contains { $0.stringValue.contains(ManualReason.draft.message) })
         }
     }
+    for reason in [ManualReason.recovered, .draft, .blankLine, .attachment, .menu, .editing, .interaction] {
+        let result = TriggerResult.preserved(reason)
+        precondition(result.noticePhase == .manual && result.phase == nil && !result.accepted)
+        precondition(RelayEvent.completion(result) == .preserved(reason))
+        panel.render(.requested, status: result.message, phase: result.noticePhase)
+        precondition(texts.contains { $0.toolTip == result.message && $0.stringValue == StopPhase.manual.title })
+        precondition(texts.contains { $0.stringValue == StopPhase.manual.detail })
+    }
+    for reason in [ManualReason.device, .unobservable, .unknownCount, .controls, .toolbar, .noSession, .editor] {
+        precondition(TriggerResult.preserved(reason).noticePhase == nil)
+    }
     precondition(StopPhase.dispatched(nil) == .uncertain)
     for action in [ComposerAction.send, .steer, .queue] {
         let phase = StopPhase.dispatched(action)
